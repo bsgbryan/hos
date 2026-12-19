@@ -112,6 +112,14 @@ pub fn verify_boot_layout() -> Result<(), &'static str> {
     (bottom, Ram), (top - 1, Ram), (code_start(), Code),
     (code_end_exclusive() - 1, Code), (&raw const __bss_start as usize, Ram),
     (map::mmio::GPIO_START, Device), (map::mmio::PL011_UART_START, Device),
+    #[cfg(feature = "bsp_rpi3")]
+    (super::interrupt::bcm::BASE, Device),
+    #[cfg(feature = "bsp_rpi3")]
+    (super::interrupt::bcm::GPU_ROUTING, Device),
+    #[cfg(feature = "bsp_rpi4")]
+    (super::interrupt::gic::DIST, Device),
+    #[cfg(feature = "bsp_rpi4")]
+    (super::interrupt::gic::CPU, Device),
   ] {
     crate::memory::mmu::verify_translation(addr, mapping)?;
   }

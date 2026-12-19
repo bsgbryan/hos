@@ -209,7 +209,9 @@ extern "C" fn current_elx_synchronous(e: &mut ExceptionContext) {
 
 #[unsafe(no_mangle)]
 extern "C" fn current_elx_irq(e: &mut ExceptionContext) {
-  default_exception_handler(e);
+  if let Err(source) = crate::bsp::driver::handle_irq() {
+    panic!("Unexpected IRQ source {source:#x}\n{e}");
+  }
 }
 
 #[unsafe(no_mangle)]

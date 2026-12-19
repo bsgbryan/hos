@@ -42,6 +42,25 @@ where T: DaifField {
   DAIF.is_set(T::daif_field())
 }
 
+pub struct Local;
+
+impl crate::interrupt::LocalIrq for Local {
+  fn masked(&self) -> bool { is_masked::<IRQ>() }
+
+  fn mask(&self) {
+    // No `nomem`: queue accesses must not move across the critical section.
+    unsafe { core::arch::asm!("msr daifset, #2", options(nostack, preserves_flags)) }
+  }
+
+  fn unmask(&self) {
+    unsafe { core::arch::asm!("msr daifclr, #2", "isb", options(nostack, preserves_flags)) }
+  }
+
+  fn wait(&self) {
+    unsafe { core::arch::asm!("dsb sy", "wfi", options(nostack, preserves_flags)) }
+  }
+}
+
 /// Print the AArch64 exception status
 pub fn print_state() {
   use crate::info;

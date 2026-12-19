@@ -6,7 +6,9 @@ import re
 import select
 import subprocess
 import sys
+import tempfile
 import time
+from pathlib import Path
 
 
 def expect(pattern):
@@ -35,10 +37,15 @@ board, mmio = {
     'raspi3b': (b'3', b'0x3f000000 - 0x4000ffff'),
     'raspi4b': (b'4', b'0xfe000000 - 0xff84ffff'),
 }[machine]
+burst = bytes(range(128))
+messages = [b'H', b'OS42', b'\r', burst, burst, burst, b'\x80\xff', b'!']
 pending = b''
 deadline = time.monotonic() + 10
-with subprocess.Popen([qemu, '-M', machine, '-display', 'none', '-serial', 'stdio',
-                       '-kernel', image], stdin=subprocess.PIPE, stdout=subprocess.PIPE) as vm:
+with tempfile.TemporaryDirectory() as trace_dir, subprocess.Popen(
+    [qemu, '-M', machine, '-display', 'none', '-serial', 'stdio', '-kernel', image,
+     '-d', 'int,in_asm', '-D', str(Path(trace_dir) / 'qemu.log')],
+    stdin=subprocess.PIPE, stdout=subprocess.PIPE,
+) as vm:
     try:
         expect(b'Booting on: Raspberry Pi ' + board)
         elapsed = expect(rb'Kernel init: ([0-9]+) ns').group(1)
@@ -46,20 +53,28 @@ with subprocess.Popen([qemu, '-M', machine, '-display', 'none', '-serial', 'stdi
         expect(b'MMU, caches and boot stack verified')
         expect(rb'0x00080000 - .*C RO +PX \| Kernel code and RO data')
         expect(mmio + rb'.*Dev RW PXN \| Primary Device MMIO')
-        for mask in (b'Debug', b'SError', b'IRQ', b'FIQ'):
-            expect(mask + rb': +Masked')
+        expect(rb'Debug: +Masked')
+        expect(rb'SError: +Masked')
+        expect(rb'IRQ: +Unmasked')
+        expect(rb'FIQ: +Masked')
         expect(rb'Architectural timer resolution: [1-9][0-9]* ns')
         expect(b'1: BCM PL011 UART')
         expect(b'2: BCM GPIO')
         if mode == 'normal':
             # Guest counter time, not a wall-clock performance benchmark.
             expect(rb'\[ +0\.[0-9]+\] HOS ready: UART echo\n')
-            if vm.stdin is None:
-                raise RuntimeError('QEMU stdin pipe is unavailable')
-            for sent, echoed in [(b'HOS42', b'HOS42'), (b'\r', b'\n'), (b'!', b'!')]:
+            if vm.stdin is None or vm.stdout is None:
+                raise RuntimeError('QEMU serial pipes are unavailable')
+            # Separate single-byte wakeups from bursts, exercising FIFO service,
+            # queue wraparound and returning to idle after more than one IRQ.
+
+            for sent in messages:
+                time.sleep(0.02)
                 vm.stdin.write(sent)
                 vm.stdin.flush()
-                expect(b'^' + re.escape(echoed))
+                expect(b'^' + re.escape(sent.replace(b'\r', b'\n')))
+            if pending or select.select([vm.stdout], [], [], 0.02)[0]:
+                raise RuntimeError('Unexpected extra serial output after echo')
         elif mode == 'faults':
             expect(b'Recovered from 8 GiB data abort')
             expect(b'Kernel Panic!')
@@ -69,14 +84,23 @@ with subprocess.Popen([qemu, '-M', machine, '-display', 'none', '-serial', 'stdi
             expect(rb'ELR_EL1: 0x[0-9a-f]{16}')
             expect(b'FAR_EL1 0x0000000240000000')
             expect(rb'SPSR_EL1: 0x[0-9a-f]+')
+            expect(rb'IRQ +\(I\): Unmasked')
             expect(b'General Purpose Registers:')
             expect(rb'lr: 0x[0-9a-f]{16}')
         else:
             raise ValueError(mode)
-        print(f'{machine} {mode}: passed (emulated init: {int(elapsed)} ns)')
     finally:
         vm.terminate()
         try:
             vm.wait(timeout=2)
         except subprocess.TimeoutExpired:
             vm.kill()
+            vm.wait(timeout=2)
+    if mode == 'normal':
+        trace = (Path(trace_dir) / 'qemu.log').read_bytes()
+        if not re.search(rb'\bwfi\b', trace):
+            raise RuntimeError('No WFI in the executed instruction blocks')
+        irqs = trace.count(b'[IRQ] on CPU 0')
+        if not len(messages) <= irqs <= 2 * sum(map(len, messages)):
+            raise RuntimeError(f'Expected repeated core 0 wakeups without an IRQ storm, got {irqs}')
+    print(f'{machine} {mode}: passed (emulated init: {int(elapsed)} ns)')

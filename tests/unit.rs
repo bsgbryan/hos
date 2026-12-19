@@ -1,6 +1,14 @@
 // SPDX-License-Identifier: MIT OR Apache-2.0
 //! Host tests of the same primitives used in the bare-metal image.
 
+#[path = "../src/interrupt.rs"]
+mod interrupt;
+#[path = "../src/bsp/raspberrypi/interrupt.rs"]
+mod controllers;
+#[path = "../src/bsp/device_driver/uart_rx.rs"]
+mod uart_rx;
+mod irq;
+
 #[path = "../src/common.rs"]
 mod common;
 #[path = "../src/synchronization.rs"]

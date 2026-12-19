@@ -8,4 +8,4 @@
 #[path = "../_arch/aarch64/exception/asynchronous.rs"]
 mod arch_asynchronous;
 
-pub use arch_asynchronous::print_state;
+pub use arch_asynchronous::{Local, print_state};

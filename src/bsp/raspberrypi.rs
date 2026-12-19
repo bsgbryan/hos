@@ -6,6 +6,7 @@
 
 pub mod cpu;
 pub mod driver;
+mod interrupt;
 pub mod memory;
 
 /// Board identification

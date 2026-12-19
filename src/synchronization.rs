@@ -13,7 +13,8 @@ pub mod interface {
   }
 }
 
-/// Single boot core, IRQs masked. Fail on reentry rather than aliasing or spinning forever.
+/// Single boot core. Mask local IRQs around access to any IRQ-shared instance.
+/// The flag detects reentry; it cannot prevent an IRQ from interrupting a borrower.
 pub struct BootLock<T> {
   borrowed: AtomicBool,
   data: UnsafeCell<T>,

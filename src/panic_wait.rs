@@ -26,6 +26,8 @@ fn panic_prevent_reenter() {
 
 #[panic_handler]
 fn panic(info: &PanicInfo) -> ! {
+    use crate::interrupt::LocalIrq;
+    crate::exception::asynchronous::Local.mask();
     panic_prevent_reenter();
 
     let timestamp = crate::time::time_manager().uptime();

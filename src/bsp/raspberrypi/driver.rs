@@ -13,9 +13,20 @@ use crate::{
   bsp::device_driver,
   console,
   driver as generic_driver,
+  interrupt::InterruptController,
 };
 
-use super::memory::map::mmio;
+use super::{interrupt::controller, memory::map::mmio};
+
+/// Called with local IRQs masked, after GPIO, PL011 and exception vector setup.
+pub fn enable_uart_irq() {
+  PL011_UART.enable_rx_irq();
+  controller().enable_uart();
+}
+
+pub fn handle_irq() -> Result<(), u32> {
+  controller().dispatch(|| PL011_UART.handle_rx_irq())
+}
 
 static PL011_UART: device_driver::PL011Uart = unsafe { device_driver::PL011Uart::new(mmio::PL011_UART_START) };
 

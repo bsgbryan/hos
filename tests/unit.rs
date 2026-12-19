@@ -3,6 +3,24 @@
 
 #[path = "../src/interrupt.rs"]
 mod interrupt;
+#[path = "../src/memory/arena.rs"]
+mod arena;
+#[path = "../src/memory/pool.rs"]
+mod pool;
+#[path = "../src/memory/fdt.rs"]
+mod fdt;
+#[path = "../src/memory/physical.rs"]
+mod physical;
+
+#[test]
+fn guard_requires_level_three_translation_faults_for_both_accesses() {
+  assert_eq!(check_translation(0, Unmapped, 15, 15), Ok(()));
+  for bad in [0, 1, 13, 31, 0xff00_0000_0000_0000] {
+    assert!(check_translation(0, Unmapped, bad, 15).is_err());
+    assert!(check_translation(0, Unmapped, 15, bad).is_err());
+  }
+}
+
 #[path = "../src/bsp/raspberrypi/interrupt.rs"]
 mod controllers;
 #[path = "../src/bsp/device_driver/uart_rx.rs"]
@@ -69,13 +87,16 @@ fn global_driver_manager_has_stable_identity() {
 
 #[test]
 fn accepts_initial_and_active_downward_stack() {
-  for sp in [0x80000, 0x7ff00, 0x10] {
-    assert_eq!(check_stack(0, 0x80000, sp, 0x80000), Ok(()));
+  for sp in [0x80000, 0x7ff00, 0x10010] {
+    assert_eq!(check_stack(0x10000, 0x80000, sp, 0x80000), Ok(()));
   }
 }
 
 #[test]
 fn rejects_exhausted_reversed_or_displaced_stack() {
+  for sp in [0, 0xfff0, 0x10000] {
+    assert!(check_stack(0x10000, 0x80000, sp, 0x80000).is_err());
+  }
   for (bottom, top, sp, code) in [
     (0, 128, 0, 128), (16, 128, 0, 128), (0, 128, 144, 128),
     (128, 16, 32, 16), (0, 128, 64, 144), (0, 128, 64, 112),

@@ -43,12 +43,17 @@ board, mmio = {
     'raspi3b': (b'3', b'0x3f000000 - 0x4000ffff'),
     'raspi4b': (b'4', b'0xfe000000 - 0xff84ffff'),
 }[machine]
+# A command line appends an unsupported ATAG after a valid RAM record.
+boot_args = {
+    'memory': ['-dtb', str(Path(image).with_name('memory.dtb'))],
+    'fallback': ['-append', 'unsupported-tag'],
+}.get(mode, [])
 burst = bytes(range(128))
 messages = [b'H', b'OS42', b'\r', burst, burst, burst, b'\x80\xff', b'!']
 pending = b''
 deadline = time.monotonic() + 10
 with tempfile.TemporaryDirectory() as trace_dir, subprocess.Popen(
-    [qemu, '-M', machine, '-display', 'none', '-serial', 'stdio', '-kernel', image,
+    [qemu, '-M', machine, '-display', 'none', '-serial', 'stdio', '-kernel', image, *boot_args,
      '-d', 'int,in_asm', '-D', str(Path(trace_dir) / 'qemu.log')],
     stdin=subprocess.PIPE, stdout=subprocess.PIPE,
 ) as vm:
@@ -58,6 +63,14 @@ with tempfile.TemporaryDirectory() as trace_dir, subprocess.Popen(
         elapsed = expect(rb'Kernel init: ([0-9]+) ns').group(1)
         expect(b'Current privilege level: EL1')
         expect(b'MMU, caches and boot stack verified')
+        source = {'memory': b'FDT', 'fallback': b'none'}.get(mode, b'ATAG')
+        counts = expect(b'Memory: ' + source + rb' \| (\d+) free, (\d+) reserved \(64 KiB frames\) \| guard verified')
+        free, reserved = map(int, counts.groups())
+        if mode == 'fallback':
+            if free or reserved:
+                raise RuntimeError('Partial memory inventory published')
+        elif not free or reserved < 8 or (mode != 'memory' and free + reserved != 15360):
+            raise RuntimeError(f'Unexpected frame accounting: {free} free, {reserved} reserved')
         expect(rb'0x00080000 - .*C RO +PX \| Kernel code and RO data')
         expect(mmio + rb'.*Dev RW PXN \| Primary Device MMIO')
         expect(rb'Debug: +Masked')
@@ -82,6 +95,12 @@ with tempfile.TemporaryDirectory() as trace_dir, subprocess.Popen(
                 expect(b'^' + re.escape(sent.replace(b'\r', b'\n')))
             if pending or select.select([vm.stdout], [], [], 0.02)[0]:
                 raise RuntimeError('Unexpected extra serial output after echo')
+        elif mode == 'fallback':
+            expect(b'Memory: empty fallback verified')
+            expect(b'HOS ready: UART echo\n')
+        elif mode == 'memory':
+            expect(b'Memory: frame reuse, carveout, pool and arena verified')
+            expect(b'HOS ready: UART echo\n')
         elif mode == 'scheduler':
             expect(b'Scheduler: first yields\n')
             expect(b'Scheduler: second runs\n')

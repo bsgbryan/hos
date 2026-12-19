@@ -1,0 +1,20 @@
+// SPDX-License-Identifier: MIT OR Apache-2.0
+/dts-v1/;
+
+/ {
+  #address-cells = <2>;
+  #size-cells = <2>;
+  memory@0 {
+    device_type = "memory";
+    reg = <0 0 0 0x3c000000>;
+  };
+  reserved-memory {
+    #address-cells = <2>;
+    #size-cells = <2>;
+    ranges;
+    firmware@40ffff {
+      reg = <0 0x40ffff 0 2>;
+      no-map;
+    };
+  };
+};

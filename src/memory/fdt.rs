@@ -1,0 +1,767 @@
+// SPDX-License-Identifier: MIT OR Apache-2.0
+
+//! Streaming physical memory discovery for 64-bit Raspberry Pi kernels.
+//! Only direct root children describe RAM; no bus address translation is done.
+
+
+pub(crate) const MAX_BYTES: usize = 2 * 1024 * 1024;
+const MAX_DEPTH: usize = 64;
+const BEGIN_NODE: usize = 1;
+const END_NODE: usize = 2;
+const PROP: usize = 3;
+const NOP: usize = 4;
+const END: usize = 9;
+
+fn take<'a>(bytes: &mut &'a [u8], n: usize) -> Option<&'a [u8]> {
+  let (value, rest) = bytes.split_at_checked(n)?;
+  *bytes = rest;
+  Some(value)
+}
+
+fn word(bytes: &mut &[u8]) -> Option<usize> {
+  number(take(bytes, 4)?)
+}
+
+fn number(bytes: &[u8]) -> Option<usize> {
+  match bytes.len() {
+    4 => Some(u32::from_be_bytes(*bytes.first_chunk()?) as usize),
+    8 => Some(usize::from_be_bytes(*bytes.first_chunk()?)),
+    _ => None,
+  }
+}
+
+fn name<'a>(bytes: &mut &'a [u8]) -> Option<&'a [u8]> {
+  // A strings offset can be reused arbitrarily often. Bound each lookup.
+  let len = bytes.iter().take(256).position(|&b| b == 0)?;
+  let value = take(bytes, len)?;
+  take(bytes, 1)?;
+  if value.iter().any(|b| !b.is_ascii_graphic() || *b == b'/') {
+    return None;
+  }
+  Some(value)
+}
+
+fn padding(bytes: &mut &[u8], len: usize) -> Option<()> {
+  // libfdt edits can leave stale bytes outside the declared value.
+  take(bytes, (4 - len % 4) % 4)?;
+  Some(())
+}
+
+fn emit(
+  region: &mut impl FnMut(usize, usize, bool) -> Option<()>,
+  start: usize,
+  size: usize,
+  reserved: bool,
+) -> Option<()> {
+  start.checked_add(size)?;
+  if size == 0 {
+    return None;
+  }
+  region(start, size, reserved)
+}
+
+#[derive(Clone, Copy, PartialEq)]
+enum Kind {
+  Root,
+  Memory,
+  Reservations,
+  Carveout,
+  Chosen,
+  Other,
+}
+
+#[derive(Default)]
+struct Properties<'a> {
+  address: Option<&'a [u8]>,
+  size: Option<&'a [u8]>,
+  ranges: Option<&'a [u8]>,
+  reg: Option<&'a [u8]>,
+  device: Option<&'a [u8]>,
+  status: Option<&'a [u8]>,
+  initrd_start: Option<&'a [u8]>,
+  initrd_end: Option<&'a [u8]>,
+}
+
+impl<'a> Properties<'a> {
+  fn add(&mut self, kind: Kind, key: &[u8], value: &'a [u8]) -> Option<()> {
+    use Kind::*;
+    let slot = match (kind, key) {
+      (Root | Reservations, b"#address-cells") => &mut self.address,
+      (Root | Reservations, b"#size-cells") => &mut self.size,
+      (Reservations, b"ranges") => &mut self.ranges,
+      (Memory | Carveout, b"reg") => &mut self.reg,
+      (Memory | Other, b"device_type") => &mut self.device,
+      (Memory | Carveout | Reservations, b"status") => &mut self.status,
+      (Chosen, b"linux,initrd-start") => &mut self.initrd_start,
+      (Chosen, b"linux,initrd-end") => &mut self.initrd_end,
+      (Chosen, b"linux,usable-memory-range" | b"linux,elfcorehdr")
+      | (Memory, b"linux,usable-memory" | b"hotpluggable") => return None,
+      _ => return Some(()),
+    };
+    slot.replace(value).is_none().then_some(())
+  }
+
+  fn enabled(&self) -> Option<bool> {
+    match self.status {
+      None | Some(b"ok\0" | b"okay\0") => Some(true),
+      Some(b"disabled\0" | b"reserved\0" | b"fail\0") => Some(false),
+      _ => None,
+    }
+  }
+}
+
+fn width(value: &[u8]) -> Option<usize> {
+  match value {
+    [0, 0, 0, 1] => Some(4),
+    [0, 0, 0, 2] => Some(8),
+    _ => None,
+  }
+}
+
+#[derive(Default)]
+struct Tree {
+  address: usize,
+  size: usize,
+  has_ram: bool,
+  seen_chosen: bool,
+  seen_reservations: bool,
+  in_reservations: bool,
+}
+
+impl Tree {
+  fn begin(&mut self, depth: usize, node: &[u8]) -> Option<Kind> {
+    use Kind::*;
+    if depth == 1 {
+      return node.is_empty().then_some(Root);
+    }
+    if node.is_empty() || depth > MAX_DEPTH {
+      return None;
+    }
+    if self.in_reservations {
+      return (depth == 3).then_some(Carveout);
+    }
+    if depth != 2 {
+      return Some(Other);
+    }
+    match node {
+      b"memory" => Some(Memory),
+      b"chosen" | b"chosen@0" if !self.seen_chosen => {
+        self.seen_chosen = true;
+        Some(Chosen)
+      }
+      b"reserved-memory" if !self.seen_reservations => {
+        self.seen_reservations = true;
+        self.in_reservations = true;
+        Some(Reservations)
+      }
+      b"chosen" | b"reserved-memory" => None,
+      _ if node.starts_with(b"chosen@") || node.starts_with(b"reserved-memory@") => None,
+      _ if node.starts_with(b"memory@") => {
+        let unit = node.strip_prefix(b"memory@")?;
+        (!unit.is_empty() && unit.iter().all(u8::is_ascii_hexdigit)).then_some(Memory)
+      }
+      _ => Some(Other),
+    }
+  }
+
+  fn finish_properties(
+    &mut self,
+    kind: Kind,
+    p: Properties<'_>,
+    region: &mut impl FnMut(usize, usize, bool) -> Option<()>,
+  ) -> Option<()> {
+    use Kind::*;
+    match kind {
+      Root => {
+        // DTSpec defaults, not inherited from any intervening bus.
+        self.address = width(p.address.unwrap_or(&2u32.to_be_bytes()))?;
+        self.size = width(p.size.unwrap_or(&1u32.to_be_bytes()))?;
+      }
+      Reservations => {
+        if !p.enabled()? || !p.ranges?.is_empty()
+          || width(p.address?)? != self.address || width(p.size?)? != self.size
+        {
+          return None;
+        }
+      }
+      Memory | Carveout => {
+        let reserved = kind == Carveout;
+        let enabled = p.enabled()?;
+        if !reserved && p.device.is_some_and(|v| v != b"memory\0") {
+          return None;
+        }
+        // Even disabled, reusable and no-map static carveouts are excluded.
+        // An active size-only request requires a placement policy we don't have.
+        if !enabled && (!reserved || p.reg.is_none()) {
+          return Some(());
+        }
+        let reg = p.reg?;
+        let stride = self.address + self.size;
+        if reg.is_empty() || reg.len() % stride != 0 {
+          return None;
+        }
+        for tuple in reg.chunks_exact(stride) {
+          let (address, size) = tuple.split_at_checked(self.address)?;
+          emit(region, number(address)?, number(size)?, reserved)?;
+        }
+        self.has_ram |= !reserved;
+      }
+      Chosen => match (p.initrd_start, p.initrd_end) {
+        (None, None) => (),
+        (Some(a), Some(b)) if a.len() == b.len() => {
+          let start = number(a)?;
+          emit(region, start, number(b)?.checked_sub(start)?, true)?;
+        }
+        _ => return None,
+      },
+      Other if p.device == Some(b"memory\0") => return None,
+      Other => (),
+    }
+    Some(())
+  }
+}
+
+/// Reports `(physical_start, byte_size, reserved)` in wire order. Ranges can
+/// overlap; reservations take priority. The caller reserves the blob itself
+/// and must discard *all* output on failure, including callback failure.
+pub(crate) fn parse(
+  blob: &[u8],
+  mut region: impl FnMut(usize, usize, bool) -> Option<()>,
+) -> Option<()> {
+  let mut header = blob.get(..40)?;
+  if word(&mut header)? != 0xd00d_feed {
+    return None;
+  }
+  let total = word(&mut header)?;
+  let structure = word(&mut header)?;
+  let strings = word(&mut header)?;
+  let reserve = word(&mut header)?;
+  if total > MAX_BYTES || reserve < 40 || reserve % 8 != 0 || structure % 4 != 0
+    || word(&mut header)? != 17 || word(&mut header)? != 16
+  {
+    return None;
+  }
+  word(&mut header)?; // boot_cpuid_phys
+  let strings_len = word(&mut header)?;
+  let structure_len = word(&mut header)?;
+  let blob = blob.get(..total)?;
+  let mut map = blob.get(reserve..structure)?;
+  let mut tokens = blob.get(structure..strings)?.get(..structure_len)?;
+  let names = blob.get(strings..)?.get(..strings_len)?;
+  loop {
+    let start = number(take(&mut map, 8)?)?;
+    let size = number(take(&mut map, 8)?)?;
+    if start == 0 && size == 0 {
+      break;
+    }
+    emit(&mut region, start, size, true)?;
+  }
+
+  // Properties precede all children. Finalize them at the first child or
+  // closing token; no ancestor stack or recursion is needed.
+  let mut tree = Tree::default();
+  let mut depth = 0usize;
+  let mut started = false;
+  let mut pending = None;
+  loop {
+    let token = word(&mut tokens)?;
+    if matches!(token, BEGIN_NODE | END_NODE)
+      && let Some((kind, properties)) = pending.take()
+    {
+      tree.finish_properties(kind, properties, &mut region)?;
+    }
+    match token {
+      BEGIN_NODE => {
+        if started && depth == 0 {
+          return None;
+        }
+        started = true;
+        depth += 1;
+        let node = name(&mut tokens)?;
+        padding(&mut tokens, node.len() + 1)?;
+        pending = Some((tree.begin(depth, node)?, Properties::default()));
+      }
+      PROP => {
+        let (kind, properties) = pending.as_mut()?;
+        let len = word(&mut tokens)?;
+        let offset = word(&mut tokens)?;
+        let key = name(&mut names.get(offset..)?)?;
+        if key.is_empty() {
+          return None;
+        }
+        properties.add(*kind, key, take(&mut tokens, len)?)?;
+        padding(&mut tokens, len)?;
+      }
+      END_NODE => {
+        if depth == 2 {
+          tree.in_reservations = false;
+        }
+        depth = depth.checked_sub(1)?;
+      }
+      NOP => (),
+      END if depth == 0 && tokens.is_empty() && tree.has_ram => return Some(()),
+      _ => return None,
+    }
+  }
+}
+
+#[cfg(test)]
+mod tests {
+  use super::*;
+
+  type Region = (usize, usize, bool);
+
+  fn collect(blob: &[u8]) -> Option<Vec<Region>> {
+    let mut out = Vec::new();
+    parse(blob, |a, n, r| {
+      out.push((a, n, r));
+      Some(())
+    })?;
+    Some(out)
+  }
+
+  fn put(bytes: &mut [u8], offset: usize, value: usize) {
+    bytes[offset..offset + 4].copy_from_slice(&(value as u32).to_be_bytes());
+  }
+
+  #[derive(Clone, Default)]
+  struct Dtb {
+    map: Vec<u8>,
+    tokens: Vec<u8>,
+    names: Vec<u8>,
+  }
+
+  impl Dtb {
+    fn token(&mut self, value: usize) {
+      self.tokens.extend((value as u32).to_be_bytes());
+    }
+
+    fn pad(&mut self) {
+      self.tokens.resize(self.tokens.len().next_multiple_of(4), 0);
+    }
+
+    fn begin(&mut self, name: &str) {
+      self.token(BEGIN_NODE);
+      self.tokens.extend(name.as_bytes());
+      self.tokens.push(0);
+      self.pad();
+    }
+
+    fn end(&mut self) {
+      self.token(END_NODE);
+    }
+
+    fn prop(&mut self, key: &str, value: &[u8]) {
+      self.token(PROP);
+      self.token(value.len());
+      self.token(self.names.len());
+      self.names.extend(key.as_bytes());
+      self.names.push(0);
+      self.tokens.extend(value);
+      self.pad();
+    }
+
+    fn cells(&mut self, key: &str, values: &[u32]) {
+      let bytes: Vec<_> = values.iter().flat_map(|v| v.to_be_bytes()).collect();
+      self.prop(key, &bytes);
+    }
+
+    fn widths(&mut self, a: u32, s: u32) {
+      self.cells("#address-cells", &[a]);
+      self.cells("#size-cells", &[s]);
+    }
+
+    fn reserve(&mut self, start: u64, size: u64) {
+      self.map.extend(start.to_be_bytes());
+      self.map.extend(size.to_be_bytes());
+    }
+
+    fn blob(mut self) -> Vec<u8> {
+      self.reserve(0, 0);
+      let structure = 40 + self.map.len();
+      let strings = structure + self.tokens.len();
+      let mut blob = vec![0; 40];
+      for (i, v) in [0xd00d_feed, strings + self.names.len(), structure, strings, 40,
+        17, 16, 0, self.names.len(), self.tokens.len()].iter().copied().enumerate()
+      {
+        put(&mut blob, i * 4, v);
+      }
+      blob.extend(self.map);
+      blob.extend(self.tokens);
+      blob.extend(self.names);
+      blob
+    }
+
+    fn finish(mut self) -> Vec<u8> {
+      self.end();
+      self.token(END);
+      self.blob()
+    }
+
+    fn ram() -> Self {
+      let mut d = Self::default();
+      d.begin("");
+      d.widths(1, 1);
+      d.begin("memory@0");
+      d.cells("reg", &[0, 0x4000]);
+      d.end();
+      d
+    }
+
+    fn reservations(&mut self) {
+      self.begin("reserved-memory");
+      self.widths(1, 1);
+      self.prop("ranges", &[]);
+    }
+  }
+
+  #[test]
+  fn discovery_subtracts_storage_initrd_and_overlapping_carveouts_before_allocation() {
+    use crate::physical::{discover, FRAME_SIZE as P};
+    let mut d = Dtb::default();
+    d.reserve(20 * P as u64, 1);
+    d.begin("");
+    d.widths(2, 2);
+    d.begin("memory@0");
+    d.cells("reg", &[0, 0, 0, 26 << 16, 1, 0, 0, 1 << 16]);
+    d.end();
+    d.begin("chosen");
+    d.cells("linux,initrd-start", &[21 << 16]);
+    d.cells("linux,initrd-end", &[22 << 16]);
+    d.end();
+    d.begin("reserved-memory");
+    d.widths(2, 2);
+    d.prop("ranges", &[]);
+    d.begin("test@140000");
+    d.cells("reg", &[0, 20 << 16, 0, 1]);
+    d.end();
+    d.end();
+    let blob = d.finish();
+    let mut inventory = discover(&blob, 24 * P - 8, 19 * P, 1 << 32).unwrap();
+    assert_eq!(inventory.source, "FDT");
+    assert_eq!(inventory.stats.reserved, 23);
+    assert_eq!(inventory.stats.capacity, 3);
+    for page in [19, 22, 25] { assert_eq!(inventory.take(), Some(page * P)); }
+    assert_eq!(inventory.take(), None);
+    assert!(discover(&blob, 24 * P, 21 * P, 1 << 32).is_none());
+  }
+
+  #[test]
+  fn pi_banks_and_exclusions_in_wire_order() {
+    let mut d = Dtb::default();
+    d.reserve(0, 16);
+    d.reserve(0x1_0000_1234, 0x2_0000_0000);
+    d.token(NOP);
+    d.begin("");
+    d.prop("compatible", b"raspberrypi,4-model-b\0brcm,bcm2711\0");
+    d.widths(2, 1);
+    d.begin("memory@0");
+    d.cells("reg", &[0, 0, 0x3c00_0000, 1, 0, 0x8000_0000]);
+    d.token(NOP);
+    d.prop("device_type", b"memory\0");
+    d.prop("status", b"okay\0");
+    d.end();
+    d.begin("soc");
+    d.widths(3, 0);
+    d.begin("memory@1");
+    d.cells("reg", &[1]);
+    d.end();
+    d.end();
+    d.begin("reserved-memory");
+    d.prop("ranges", &[]);
+    d.widths(2, 1);
+    d.begin("gpu@1000");
+    d.prop("no-map", &[]);
+    d.cells("reg", &[0, 4096, 64, 1, 32, 128]);
+    d.end();
+    d.begin("pool");
+    d.cells("reg", &[0, 256, 32]);
+    d.prop("reusable", &[]);
+    d.prop("status", b"disabled\0");
+    d.end();
+    d.end();
+    d.begin("chosen");
+    d.cells("linux,initrd-end", &[1, 0x2000]);
+    d.cells("linux,initrd-start", &[0, 0xffff_f000]);
+    d.begin("bootloader");
+    d.end();
+    d.end();
+    d.begin("memory");
+    d.cells("reg", &[0, 0x8000_0000, 4096]);
+    d.end();
+    let mut blob = d.finish();
+    blob.extend([0xff; 8]);
+    assert_eq!(collect(&blob).unwrap(), vec![
+      (0, 16, true), (0x1_0000_1234, 0x2_0000_0000, true),
+      (0, 0x3c00_0000, false), (0x1_0000_0000, 0x8000_0000, false),
+      (4096, 64, true), (0x1_0000_0020, 128, true), (256, 32, true),
+      (0xffff_f000, 0x3000, true), (0x8000_0000, 4096, false),
+    ]);
+  }
+
+  #[test]
+  fn default_and_explicit_cell_widths() {
+    for (a, s, reg, start, size) in [
+      (0, 0, vec![1, 4, 9], 0x1_0000_0004, 9),
+      (1, 1, vec![4, 9], 4, 9),
+      (1, 2, vec![4, 1, 9], 4, 0x1_0000_0009),
+      (2, 2, vec![2, 4, 1, 9], 0x2_0000_0004, 0x1_0000_0009),
+    ] {
+      let mut d = Dtb::default();
+      d.begin("");
+      if a != 0 {
+        d.widths(a, s);
+      }
+      d.begin("memory");
+      d.cells("reg", &reg);
+      d.end();
+      assert_eq!(collect(&d.finish()), Some(vec![(start, size, false)]));
+    }
+  }
+
+  #[test]
+  fn disabled_ram_and_disabled_dynamic_pool_are_not_claimed() {
+    let mut d = Dtb::ram();
+    d.begin("memory@4000");
+    d.cells("reg", &[0x4000, 64]);
+    d.prop("status", b"disabled\0");
+    d.end();
+    d.reservations();
+    d.begin("pool");
+    d.cells("size", &[4096]);
+    d.prop("status", b"disabled\0");
+    d.end();
+    d.end();
+    d.begin("chosen@0");
+    d.cells("linux,initrd-start", &[256]);
+    d.cells("linux,initrd-end", &[512]);
+    d.end();
+    assert_eq!(collect(&d.finish()), Some(vec![(0, 0x4000, false), (256, 256, true)]));
+  }
+
+  #[test]
+  fn callback_failure_is_immediate_and_late_errors_are_not_success() {
+    let mut d = Dtb::ram();
+    d.reserve(8, 8);
+    d.begin("memory@4000");
+    d.cells("reg", &[0x4000, 1, 0x5000, 2]);
+    d.end();
+    let mut blob = d.finish();
+    for stop in 1..=4 {
+      let mut calls = 0;
+      assert_eq!(parse(&blob, |_, _, _| {
+        calls += 1;
+        (calls != stop).then_some(())
+      }), None);
+      assert_eq!(calls, stop);
+    }
+    let end = word(&mut &blob[12..]).unwrap() - 4;
+    put(&mut blob, end, NOP);
+    assert_eq!(collect(&blob), None);
+  }
+
+  #[test]
+  fn header_bounds_alignment_version_and_truncation() {
+    let blob = Dtb::ram().finish();
+    for n in 0..blob.len() {
+      assert_eq!(collect(&blob[..n]), None);
+    }
+    for (offset, bad) in [
+      (0, 0), (4, 39), (4, blob.len() + 1), (8, 52), (8, 57), (8, usize::MAX),
+      (12, 40), (12, usize::MAX), (16, 32), (16, 41), (16, 48), (16, 64),
+      (20, 16), (20, 18), (24, 18), (32, 0), (32, usize::MAX), (36, 0), (36, usize::MAX),
+    ] {
+      let mut b = blob.clone();
+      put(&mut b, offset, bad);
+      assert_eq!(collect(&b), None, "field {offset} = {bad}");
+    }
+    let mut b = blob;
+    b.resize(MAX_BYTES + 1, 0);
+    put(&mut b, 4, MAX_BYTES);
+    assert!(collect(&b).is_some());
+    put(&mut b, 4, MAX_BYTES + 1);
+    assert_eq!(collect(&b), None);
+  }
+
+  #[test]
+  fn single_byte_corruption_never_panics_or_emits_invalid_intervals() {
+    let mut blob = Dtb::ram().finish();
+    for i in 0..blob.len() {
+      let original = blob[i];
+      for byte in 0..=255 {
+        blob[i] = byte;
+        let _ = parse(&blob, |start, size, _| {
+          assert!(size > 0 && start.checked_add(size).is_some());
+          Some(())
+        });
+      }
+      blob[i] = original;
+    }
+  }
+
+  #[test]
+  fn map_requires_terminator_and_nonwrapping_ranges() {
+    for (start, size) in [(1, 0), (u64::MAX, 1), (2, u64::MAX)] {
+      let mut d = Dtb::ram();
+      d.reserve(start, size);
+      assert_eq!(collect(&d.finish()), None);
+    }
+    let mut b = Dtb::ram().finish();
+    put(&mut b, 52, 1);
+    assert_eq!(collect(&b), None);
+  }
+
+  #[test]
+  fn structure_grammar_and_property_bounds() {
+    for extra in [vec![END], vec![END_NODE], vec![99], vec![BEGIN_NODE],
+      vec![END_NODE, BEGIN_NODE, 0], vec![PROP, 0, 0], vec![END_NODE, END]]
+    {
+      let mut d = Dtb::ram();
+      for t in extra {
+        d.token(t);
+      }
+      assert_eq!(collect(&d.finish()), None);
+    }
+    for (len, offset) in [(usize::MAX, 0), (0, usize::MAX), (0, 1)] {
+      let mut d = Dtb::ram();
+      d.begin("soc");
+      d.token(PROP);
+      d.token(len);
+      d.token(if offset == 1 { d.names.len() - 1 } else { offset });
+      d.end();
+      assert_eq!(collect(&d.finish()), None);
+    }
+    let mut d = Dtb::ram();
+    d.names.pop();
+    assert_eq!(collect(&d.finish()), None);
+    let mut d = Dtb::ram();
+    d.begin("memory@4000");
+    d.prop("device_type", b"memory\0");
+    *d.tokens.last_mut().unwrap() = b'm';
+    d.cells("reg", &[0x4000, 0x1000]);
+    d.end();
+    assert_eq!(collect(&d.finish()).unwrap()[1], (0x4000, 0x1000, false));
+    let mut d = Dtb::ram();
+    d.token(BEGIN_NODE);
+    d.tokens.extend([b'a'; 256]);
+    d.end();
+    assert_eq!(collect(&d.finish()), None);
+  }
+
+  #[test]
+  fn depth_is_bounded_without_recursion() {
+    for depth in [MAX_DEPTH, MAX_DEPTH + 1] {
+      let mut d = Dtb::ram();
+      for _ in 1..depth {
+        d.begin("bus");
+      }
+      for _ in 1..depth {
+        d.end();
+      }
+      assert_eq!(collect(&d.finish()).is_some(), depth == MAX_DEPTH);
+    }
+  }
+
+  #[test]
+  fn invalid_cells_and_memory_tuples() {
+    for (a, s, reg) in [
+      (0, 1, vec![1]), (3, 1, vec![0, 0, 1, 1]), (1, 0, vec![1]),
+      (1, 3, vec![1, 0, 0, 1]), (1, 1, vec![]), (1, 1, vec![0, 1, 2]),
+      (1, 1, vec![0, 0]), (2, 2, vec![u32::MAX, u32::MAX, 0, 1]),
+    ] {
+      let mut d = Dtb::default();
+      d.begin("");
+      d.widths(a, s);
+      d.begin("memory");
+      d.cells("reg", &reg);
+      d.end();
+      assert_eq!(collect(&d.finish()), None);
+    }
+    let mut d = Dtb::default();
+    d.begin("");
+    assert_eq!(collect(&d.clone().finish()), None);
+    d.begin("memory");
+    d.prop("status", b"disabled\0");
+    d.end();
+    assert_eq!(collect(&d.finish()), None);
+  }
+
+  #[test]
+  fn ambiguous_or_constrained_ram_fails_even_after_valid_ram() {
+    for (key, value) in [
+      ("status", &b"okay"[..]), ("device_type", b"cpu\0"), ("reg", &[0; 8]),
+      ("linux,usable-memory", &[0; 8]), ("hotpluggable", &[]),
+    ] {
+      let mut d = Dtb::ram();
+      d.begin("memory@4000");
+      d.cells("reg", &[0x4000, 4096]);
+      d.prop(key, value);
+      d.end();
+      assert_eq!(collect(&d.finish()), None);
+    }
+    let mut d = Dtb::ram();
+    d.begin("memory");
+    d.end();
+    assert_eq!(collect(&d.finish()), None);
+  }
+
+  #[test]
+  fn unsupported_reservation_layouts() {
+    for case in 0..9 {
+      let mut d = Dtb::ram();
+      d.begin("reserved-memory");
+      if case != 0 {
+        d.widths(if case == 1 { 2 } else { 1 }, 1);
+      }
+      if case != 2 {
+        d.prop("ranges", if case == 3 { &[0; 12] } else { &[] });
+      }
+      d.begin("pool");
+      match case {
+        4 => d.cells("size", &[128]),
+        5 => d.cells("reg", &[1]),
+        6 => d.cells("reg", &[1, 0]),
+        _ => d.cells("reg", &[1, 16]),
+      }
+      if case == 7 {
+        d.begin("nested");
+        d.end();
+      }
+      d.end();
+      d.end();
+      if case == 8 {
+        d.reservations();
+        d.end();
+      }
+      assert_eq!(collect(&d.finish()), None, "case {case}");
+    }
+  }
+
+  #[test]
+  fn initrd_requires_one_complete_consistent_exclusive_range() {
+    for (a, b) in [
+      (vec![], vec![8]), (vec![4], vec![]), (vec![4], vec![4]), (vec![8], vec![4]),
+      (vec![4], vec![0, 8]), (vec![0, 0, 4], vec![0, 0, 8]),
+    ] {
+      let mut d = Dtb::ram();
+      d.begin("chosen");
+      if !a.is_empty() {
+        d.cells("linux,initrd-start", &a);
+      }
+      if !b.is_empty() {
+        d.cells("linux,initrd-end", &b);
+      }
+      d.end();
+      assert_eq!(collect(&d.finish()), None);
+    }
+    for key in ["linux,initrd-start", "linux,initrd-end", "linux,usable-memory-range"] {
+      let mut d = Dtb::ram();
+      d.begin("chosen");
+      d.cells("linux,initrd-start", &[1]);
+      d.cells("linux,initrd-end", &[2]);
+      d.cells(key, &[2]);
+      d.end();
+      assert_eq!(collect(&d.finish()), None);
+    }
+  }
+}

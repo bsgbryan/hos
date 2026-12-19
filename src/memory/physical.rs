@@ -1,0 +1,273 @@
+// SPDX-License-Identifier: MIT OR Apache-2.0
+
+//! Boot-time RAM inventory and single-frame allocation.
+
+use super::fdt;
+
+/// Frame size matches the EL1 translation granule.
+pub const FRAME_SIZE: usize = 65536;
+const WORDS: usize = (1usize << 32) / FRAME_SIZE / 64;
+
+/// Counts in whole frames, except for the number of unsuccessful requests.
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
+pub struct FrameStats {
+  /// Complete reported RAM frames excluded by reservations or kernel ownership.
+  pub reserved: usize,
+  /// Total allocatable frames.
+  pub capacity: usize,
+  /// Frames available now.
+  pub free: usize,
+  /// Frames currently owned by callers.
+  pub current: usize,
+  /// Maximum concurrent ownership.
+  pub peak: usize,
+  /// Exhausted requests, saturating at usize::MAX.
+  pub failures: usize,
+}
+
+struct Bitmap([u64; WORDS]);
+
+impl Bitmap {
+  fn insert(&mut self, first: usize, end: usize) {
+    if first >= end { return; }
+    for index in first / 64..=(end - 1) / 64 {
+      let low = first.saturating_sub(index * 64);
+      let high = (end - index * 64).min(64);
+      self.0[index] |= (u64::MAX << low) & (u64::MAX >> (64 - high));
+    }
+  }
+
+  fn contains(&self, page: usize) -> bool {
+    self.0.get(page / 64).is_some_and(|bits| bits & (1 << (page % 64)) != 0)
+  }
+}
+
+pub(crate) struct Frames {
+  available: Bitmap,
+  first_word: usize,
+  pub(crate) stats: FrameStats,
+  pub(crate) source: &'static str,
+}
+
+impl Frames {
+  pub(crate) fn empty() -> Self {
+    Self { available: Bitmap([0; WORDS]), first_word: WORDS, stats: FrameStats::default(), source: "none" }
+  }
+
+  // Only used before any frame has been issued. Page zero is always invalid.
+  pub(crate) fn maps_ram(&self, address: usize, kernel_end: usize) -> bool {
+    (FRAME_SIZE..kernel_end).contains(&address) || self.available.contains(address / FRAME_SIZE)
+  }
+
+  pub(crate) fn take(&mut self) -> Option<usize> {
+    if self.stats.free == 0 {
+      self.stats.failures = self.stats.failures.saturating_add(1);
+      return None;
+    }
+    while self.available.0[self.first_word] == 0 { self.first_word += 1; }
+    let bits = &mut self.available.0[self.first_word];
+    let page = self.first_word * 64 + bits.trailing_zeros() as usize;
+    *bits &= *bits - 1;
+    self.stats.free -= 1;
+    self.stats.current += 1;
+    self.stats.peak = self.stats.peak.max(self.stats.current);
+    Some(page * FRAME_SIZE)
+  }
+
+  // Only called by the unique frame owner's destructor.
+  pub(crate) fn release(&mut self, address: usize) {
+    let page = address / FRAME_SIZE;
+    debug_assert_eq!(address % FRAME_SIZE, 0);
+    debug_assert!(!self.available.contains(page));
+    self.available.insert(page, page + 1);
+    self.first_word = self.first_word.min(page / 64);
+    self.stats.current -= 1;
+    self.stats.free += 1;
+  }
+}
+
+fn atags(mut bytes: &[u8], mut region: impl FnMut(usize, usize, bool) -> Option<()>) -> Option<()> {
+  fn word(bytes: &[u8]) -> Option<usize> { Some(u32::from_le_bytes(*bytes.first_chunk()?) as usize) }
+  let mut first = true;
+  let mut ram = false;
+  loop {
+    let words = word(bytes)?;
+    let tag = word(bytes.get(4..)?)?;
+    if first && tag != 0x5441_0001 { return None; }
+    match (tag, words) {
+      (0, 0) => return ram.then_some(()),
+      (0x5441_0001, 2 | 5) if first => (),
+      (0x5441_0002, 4) => {
+        region(word(bytes.get(12..)?)?, word(bytes.get(8..)?)?, false)?;
+        ram = true;
+      }
+      (0x5442_0005, 4) => region(word(bytes.get(8..)?)?, word(bytes.get(12..)?)?, true)?,
+      _ => return None,
+    }
+    bytes = bytes.get(words * 4..)?;
+    first = false;
+  }
+}
+
+/// The two bitmaps make carveouts independent of record order. Never publish
+/// a partially parsed map. Clip before rounding, including for banks above 4 GiB.
+pub(crate) fn discover(bytes: &[u8], address: usize, kernel_end: usize, limit: usize) -> Option<Frames> {
+  let mut frames = Frames::empty();
+  let mut reserved = Bitmap([0; WORDS]);
+  let limit = limit.min(1usize << 32);
+  let mut add = |start: usize, size: usize, exclude: bool| {
+    if size == 0 { return None; }
+    let end = start.checked_add(size)?.min(limit);
+    if exclude {
+      reserved.insert(start / FRAME_SIZE, end.div_ceil(FRAME_SIZE));
+    } else {
+      frames.available.insert(start.div_ceil(FRAME_SIZE), end / FRAME_SIZE);
+    }
+    Some(())
+  };
+  if address == 0x100 && !bytes.starts_with(&0xd00d_feedu32.to_be_bytes()) {
+    atags(bytes, add)?;
+    frames.source = "ATAG";
+  } else {
+    fdt::parse(bytes, &mut add)?;
+    add(address, bytes.len(), true)?;
+    frames.source = "FDT";
+  }
+  // An overlapping firmware reservation invalidates the handoff, not just that bank.
+  if (1..kernel_end.div_ceil(FRAME_SIZE)).any(|page| reserved.contains(page)) { return None; }
+  reserved.insert(0, kernel_end.div_ceil(FRAME_SIZE));
+  for (index, bits) in frames.available.0.iter_mut().enumerate() {
+    frames.stats.reserved += (*bits & reserved.0[index]).count_ones() as usize;
+    *bits &= !reserved.0[index];
+    if *bits != 0 { frames.first_word = frames.first_word.min(index); }
+    frames.stats.capacity += bits.count_ones() as usize;
+  }
+  frames.stats.free = frames.stats.capacity;
+  Some(frames)
+}
+
+/// # Safety
+/// Firmware must supply readable, stable boot records outside the live image
+/// and stack. Bounds checks cannot establish that physical memory is present.
+pub(crate) unsafe fn boot_records<'a>(address: usize, kernel_end: usize, limit: usize) -> Option<&'a [u8]> {
+  if address == 0 || !address.is_multiple_of(8) { return None; }
+  let ceiling = if address < FRAME_SIZE { FRAME_SIZE } else if address >= kernel_end { limit } else { return None };
+  let room = ceiling.checked_sub(address)?;
+  if room < 8 { return None; }
+  let ptr = address as *const u8;
+  // SAFETY: the firmware contract covers the header and indicated record bytes.
+  let header = unsafe { ptr.cast::<[u8; 8]>().read() };
+  let len = if header[..4] == 0xd00d_feedu32.to_be_bytes() {
+    let len = u32::from_be_bytes(header[4..].try_into().ok()?) as usize;
+    if !(40..=fdt::MAX_BYTES).contains(&len) || len > room { return None; }
+    len
+  } else if address == 0x100 {
+    4096
+  } else {
+    return None;
+  };
+  Some(unsafe { core::slice::from_raw_parts(ptr, len) })
+}
+
+#[cfg(test)]
+mod tests {
+  use super::*;
+  const P: usize = FRAME_SIZE;
+  const MEM: u32 = 0x5441_0002;
+  const INITRD: u32 = 0x5442_0005;
+
+  fn tags(records: &[(u32, usize, usize)]) -> Vec<u8> {
+    let mut words = vec![5, 0x5441_0001, 1, 4096, 0];
+    for &(tag, a, b) in records { words.extend([4, tag, a as u32, b as u32]); }
+    words.extend([0, 0]);
+    words.into_iter().flat_map(u32::to_le_bytes).collect()
+  }
+
+  #[test]
+  fn overlapping_banks_duplicates_and_unaligned_reservations() {
+    let bytes = tags(&[
+      (INITRD, 66 * P - 1, 2), (MEM, 68 * P, 0), (MEM, 7 * P, 63 * P),
+      (INITRD, 65 * P, P), (MEM, 5 * P - 2, 72 * P + 1), (MEM, 2 * P, 100 * P),
+    ]);
+    let mut frames = discover(&bytes, 0x100, 63 * P, 100 * P).unwrap();
+    assert_eq!(frames.source, "ATAG");
+    assert_eq!(frames.stats.reserved, 65);
+    assert_eq!(frames.stats.capacity, 8);
+    for i in 0..102 {
+      let mapped = (1..65).contains(&i) || (67..70).contains(&i) || (73..76).contains(&i);
+      assert_eq!(frames.maps_ram(i * P, 63 * P), mapped, "page {i}");
+    }
+    for page in [63, 64, 67, 68, 69, 73, 74, 75] { assert_eq!(frames.take(), Some(page * P)); }
+    assert_eq!(frames.take(), None);
+    assert_eq!(frames.stats, FrameStats { capacity: 8, current: 8, peak: 8, failures: 1, free: 0, reserved: 65 });
+    for page in [75, 64, 63] { frames.release(page * P); }
+    assert_eq!(frames.stats.free, 3);
+    assert_eq!(frames.stats.current, 5);
+    assert_eq!(frames.stats.peak, 8);
+    for page in [63, 64, 75] { assert_eq!(frames.take(), Some(page * P)); }
+    assert_eq!(frames.take(), None);
+    assert_eq!(frames.stats.failures, 2);
+  }
+
+  #[test]
+  fn window_end_and_full_bitmap_words() {
+    let bytes = tags(&[(MEM, u32::MAX as usize, P)]);
+    let mut frames = discover(&bytes, 0x100, 9 * P + 1, usize::MAX).unwrap();
+    assert_eq!(frames.stats.capacity, 65536 - 10);
+    assert!(!frames.maps_ram(1 << 32, 10 * P));
+    for page in 10..65536 { assert_eq!(frames.take(), Some(page * P)); }
+    assert_eq!(frames.take(), None);
+    frames.release(65535 * P);
+    assert_eq!(frames.take(), Some(65535 * P));
+    for limit in [0x3f00_0000, 0xfe00_0000] {
+      let frames = discover(&bytes, 0x100, 10 * P, limit).unwrap();
+      assert_eq!(frames.stats.capacity, limit / P - 10);
+      assert!(frames.maps_ram(limit - 1, 10 * P));
+      assert!(!frames.maps_ram(limit, 10 * P));
+    }
+  }
+
+  #[test]
+  fn malformed_tags_never_publish_partial_ram() {
+    let good = tags(&[(MEM, 80 * P, 0)]);
+    for end in 0..good.len() { assert!(discover(&good[..end], 0x100, 10 * P, 100 * P).is_none()); }
+    assert!(discover(&good, P, 10 * P, 100 * P).is_none());
+    for invalid in [(0, 1, 1), (MEM, 0, P), (INITRD, 8 * P, 1), (INITRD, 20 * P, 0)] {
+      assert!(discover(&tags(&[(MEM, 80 * P, 0), invalid]), 0x100, 10 * P, 100 * P).is_none());
+    }
+    assert!(discover(&tags(&[]), 0x100, 10 * P, 100 * P).is_none());
+    for offset in [0, 4, 20, 24, 36, 40] {
+      let mut bytes = good.clone();
+      bytes[offset] = 255;
+      assert!(discover(&bytes, 0x100, 10 * P, 100 * P).is_none());
+    }
+  }
+
+  #[test]
+  fn empty_inventory_keeps_only_the_live_image_and_stack() {
+    let mut frames = Frames::empty();
+    assert_eq!(frames.source, "none");
+    for (addr, valid) in [(0, false), (P - 1, false), (P, true), (9 * P - 1, true), (9 * P, false)] {
+      assert_eq!(frames.maps_ram(addr, 9 * P), valid);
+    }
+    frames.stats.failures = usize::MAX;
+    assert_eq!(frames.take(), None);
+    assert_eq!(frames.stats.failures, usize::MAX);
+  }
+
+  #[test]
+  fn handoff_boundaries_are_checked_before_reading() {
+    for addr in [0, 1, P - 7, P, 8 * P, 100 * P, usize::MAX - 7] {
+      // All fail the address checks without touching memory.
+      assert!(unsafe { boot_records(addr, 9 * P, 100 * P) }.is_none());
+    }
+    let mut data = [0u64; 5];
+    let address = data.as_ptr().addr();
+    for len in [0, 39, 40, 41, fdt::MAX_BYTES + 1] {
+      data[0] = (0xd00d_feed_0000_0000u64 | len as u64).to_be();
+      // The test buffer is aligned and readable up to the supplied ceiling.
+      let result = unsafe { boot_records(data.as_ptr() as usize, P, address + 40) };
+      assert_eq!(result.map(<[u8]>::len), (len == 40).then_some(40));
+    }
+  }
+}

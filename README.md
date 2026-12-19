@@ -8,6 +8,26 @@ Head over to the [Wiki](https://github.com/bsgbryan/hos/wiki) for info and/or if
 
 HOS runs a cooperative, tickless scheduler with an interrupt-driven UART echo task. The Pi 3 and 4 images have been tested in QEMU, not yet on physical boards. `make qemu` starts the existing Docker-based Pi 3 session.
 
+## Memory management
+
+HOS preserves the firmware handoff in `x0` and reads it before enabling translation. The first 64 KiB page is then unmapped as a null and downward stack guard. The shared stack spans `0x10000..0x80000` (448 KiB); code starts at `0x80000`. EL1 checks both read and write translation faults at the guard, as well as live stack, code, BSS and device mappings. A guard cannot catch a stack pointer that skips over it or guarantee a usable exception stack after overflow.
+
+**RAM discovery.** The 4 GiB address window is not a RAM-size estimate. HOS accepts complete 64 KiB pages in reported ARM RAM below the BSP peripheral base (`0x3f000000` on Pi 3, `0xfe000000` on Pi 4). It rounds reservations outward, counts overlapping pages once, and excludes everything through the page-aligned kernel end, including BSS and translation tables. Available frames are identity mapped, writable and execute-never. Unreported and firmware-reserved RAM stays unmapped. The kernel and the BSP device ranges keep their own mappings.
+
+- `Memory: FDT` requires a readable, 8-byte-aligned flattened device tree outside the live kernel and stack. The parser supports v17/last-compatible v16, up to 2 MiB, depth 64, and one- or two-cell addresses and sizes. It handles multiple root memory banks, the reservation map, static `/reserved-memory` entries (including `no-map` and reusable regions), `/chosen` initrd bounds and the DTB itself.
+- `Memory: ATAG` supports the direct QEMU handoff at `0x100` (4 KiB readable area, CORE, MEM, optional INITRD2 and terminator). The reported size is ARM RAM, not total board memory.
+- `Memory: none` means no inventory was accepted. Missing, malformed or unsupported records, including active size-only dynamic reservations, translated carveouts or extra ATAG types, disable frame allocation rather than publishing partial results. Kernel, stack and peripherals remain mapped. Firmware must still supply a valid readable pointer or zero, and must keep its live data out of the kernel and stack. HOS cannot safely probe arbitrary physical addresses.
+
+**Allocation.** There is no global heap. Choose the smallest suitable storage lifetime:
+
+| API | Ownership and exhaustion | Cost |
+| --- | --- | --- |
+| `memory::pool::Pool<T, N>` | `alloc(value)` returns a guard or `Err(value)` unchanged. Drop frees a slot; `into_inner()` transfers its value. | Inline slots, O(N) search, O(1) release |
+| `memory::arena::Arena<N>` | `alloc(bytes, alignment)` lends disjoint mutable slices or returns `None` without advancing. Size must be positive and alignment a power of two. Exclusive `reset()` reclaims all bytes without clearing them. | Inline bytes, O(1) allocation and reset |
+| `memory::alloc_frame()` | After initialization, returns `Option<Frame>`. `address()` exposes the address, not an initialized Rust reference. Keep the guard alive during use. Drop returns the frame; contents are not cleared. | 8 KiB free bitmap, bounded search from the earliest candidate word, O(1) release |
+
+Pools and arenas are local, not `Sync`. Frame operations mask local IRQs on the boot core. Forgetting a pool or frame guard leaks its allocation. `stats()` reports capacity, current use, peak and failed requests in slots or bytes (including arena padding). `memory::frame_stats()` also reports free and reserved frame counts. Reserved counts cover only complete reported frames below the peripheral limit, not absent RAM or memory above that limit.
+
 ## Cooperative tasks
 
 `src/runtime.rs` registers a fixed array of 1–64 tasks on core 0. Each index is a permanent ID in a 64-bit ready bitmap; bit 0 belongs to the console. Each callback captures its own state and uses the shared kernel stack. No task heap, thread stack or periodic scheduler tick is required.
@@ -79,14 +99,15 @@ cargo check --target aarch64-unknown-none-softfloat --features bsp_rpi4
 
 ## Boot validation
 
-Use nightly Rust with `aarch64-unknown-none-softfloat`, `llvm-tools-preview`, and `cargo-binutils` (`rust-objcopy`). The automated boot tests also require Python 3 and a native `qemu-system-aarch64` with the selected `raspi3b` or `raspi4b` machine.
+Use nightly Rust with `aarch64-unknown-none-softfloat`, `llvm-tools-preview`, and `cargo-binutils` (`rust-objcopy`). The automated boot tests also require Python 3, the device tree compiler (`dtc`) for `test_memory`, and a native `qemu-system-aarch64` with the selected `raspi3b` or `raspi4b` machine.
 
 ```sh
 make test_unit         # Host Rust tests only
 make test_diagnostics  # Cargo BSP selection checks, no QEMU required
 make test_timers       # Separate one-shot timer image (default Pi 3; BSP=rpi4 for Pi 4)
 make test_scheduler    # Three cooperative tasks, UART and shared timer wakeups
-make test BSP=rpi3     # Host tests, BSP checks, normal boot, exceptions, timers and scheduler
+make test_memory       # Synthetic FDT and unsupported-handoff boots
+make test BSP=rpi3     # Host tests, BSP checks, boot, exceptions, timers, scheduler and memory
 make test BSP=rpi4     # Same checks for the Pi 4
 ```
 
@@ -98,14 +119,16 @@ make test BSP=rpi4     # Same checks for the Pi 4
 
 `make test_scheduler` runs a separate image under `target/scheduler-test/`. Two stateful tasks demonstrate fair yielding, sharing one timer deadline, and reporting a budget overrun. The test requires UART echo while both tasks sleep and after they resume, and checks the IRQ count. The normal image has no demonstration tasks.
 
-`Kernel init` measures elapsed architectural counter time from just after vector setup through MMU, driver and boot checks, before diagnostic output. It excludes firmware, assembly startup and serial printing. QEMU timings are not hardware benchmarks. The boot checks sample stack, code, BSS and peripheral translations; they do not discover installed RAM or measure worst-case stack usage.
+`make test_memory` uses a separate image under `target/memory-test/`. A two-byte `no-map` reservation crosses a frame boundary. The test probes both invalid translations, their mapped neighbors and the DTB, writes and reads both ends of an owned frame, checks reuse and exercises pool and arena allocation. A second boot adds an unsupported ATAG after a valid memory record and verifies zero capacity, an unmapped first unused page and continued UART readiness.
+
+`Kernel init` measures elapsed architectural counter time from just after vector setup through MMU, driver and boot checks, before diagnostic output. It excludes firmware, assembly startup and serial printing. QEMU timings are not hardware benchmarks. Discovery uses firmware reports, not a physical RAM test or a measurement of worst-case stack usage.
 
 ### Physical UART smoke test (pending)
 
 1. Run `make all BSP=rpi3` or `make all BSP=rpi4`. Copy the resulting root `kernel8.img` to a compatible Raspberry Pi firmware boot partition. Keep the matching firmware and board device tree.
 2. Configure 64-bit boot and PL011 in `config.txt`: `arm_64bit=1`, `kernel=kernel8.img`, `enable_uart=1`, `init_uart_clock=48000000` (one setting per line). On Pi 4, use `enable_gic=1` for GIC routing. The bootstrap expects entry at EL2 and load address `0x80000`.
 3. With power off, connect a **3.3 V** USB serial adapter: pin 6 to GND, pin 8 (TX) to adapter RX, pin 10 (RX) to adapter TX. Leave adapter power disconnected. Open the serial port at **921600 baud, 8N1**, no flow control or local echo, then power the Pi separately.
-4. Check the board name, EL1, verification message, `IRQ: Unmasked` and `HOS ready: UART echo`. Type `HOS42` and Return; expect one echo and a newline. Pause, then send another single byte to check wakeup. Record `Kernel init` over repeated cold boots for a board-specific baseline.
+4. Check the board name, EL1, verification message, `Memory: FDT` with a plausible nonzero free count, `IRQ: Unmasked` and `HOS ready: UART echo`. Type `HOS42` and Return; expect one echo and a newline. Pause, then send another single byte to check wakeup. Record `Kernel init` over repeated cold boots for a board-specific baseline.
 
 # Setup
 

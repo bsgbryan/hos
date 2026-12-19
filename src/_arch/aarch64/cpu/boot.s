@@ -31,6 +31,7 @@
 // fn _start()
 //------------------------------------------------------------------------------
 _start:
+	mov x3, x0 // Preserve the firmware handoff through BSS initialization.
 	// Only proceed if the core is in EL2, park it otherwise
 	mrs x0, CurrentEL
 	cmp x0, {CONST_CURRENTEL_EL2}
@@ -70,7 +71,7 @@ _start:
 	mrs x2, CNTFRQ_EL0
 	cbz w2, .L_parking_loop
 	// Jump to Rust code
-	// x0 holds the function argument provided to `_start_rust`
+	mov x1, x3
 	b _start_rust
 // Infinitely wait for events (aka "park the core")
 .L_parking_loop:

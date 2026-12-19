@@ -19,6 +19,7 @@ pub enum BootMapping {
   Code,
   Ram,
   Device,
+  Unmapped,
 }
 
 /// PAR_EL1 reports the memory attribute in [63:56], physical page in [47:12],
@@ -27,6 +28,14 @@ pub fn check_translation(addr: usize, mapping: BootMapping, read: u64, write: u6
   const PAGE: u64 = 0x0000_ffff_ffff_f000;
   const PERMISSION_FAULT_L3: u64 = (0b001111 << 1) | 1;
   let attr = match mapping {
+    BootMapping::Unmapped => {
+      const TRANSLATION_FAULT_L3: u64 = (0b000111 << 1) | 1;
+      return if read & 0x7f == TRANSLATION_FAULT_L3 && write & 0x7f == TRANSLATION_FAULT_L3 {
+        Ok(())
+      } else {
+        Err("Expected level 3 translation faults")
+      };
+    }
     BootMapping::Device => 0x04, // Device-nGnRE
     BootMapping::Code | BootMapping::Ram => 0xff, // Normal, write-back, read/write allocate
   };

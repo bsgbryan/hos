@@ -43,7 +43,7 @@ pub mod interface {
     /// # Safety
     /// 
     /// Changes the hardware's global state
-    unsafe fn enable_mmu_and_caching(&self) -> Result<(), MMUEnableError>;
+    unsafe fn enable_mmu_and_caching(&self, frames: &crate::memory::Frames) -> Result<(), MMUEnableError>;
 
     /// Returns true when the MMU is enabled, false otherwise
     fn is_enabled(&self) -> bool;
@@ -196,8 +196,8 @@ impl<const NUM_SPECIAL_RANGES:usize> KernelVirtualLayout<{ NUM_SPECIAL_RANGES }>
   /// For a virtual address:
   /// Find and return the physical output address and corresponding attributes
   /// If the address is not found in `inner`,
-  /// return an identity mapped default with normal cacheable DRAM attributes
-  pub fn virt_addr_properties(&self, virt_addr: usize) -> Result<(usize, AttributeFields), &'static str> {
+  /// map only boot-owned and discovered RAM.
+  pub fn virt_addr_properties(&self, virt_addr: usize, frames: &crate::memory::Frames) -> Result<Option<(usize, AttributeFields)>, &'static str> {
     if virt_addr > self.max_virt_addr_inclusive { return Err("Address out of range"); }
 
     for i in self.inner.iter() {
@@ -207,11 +207,11 @@ impl<const NUM_SPECIAL_RANGES:usize> KernelVirtualLayout<{ NUM_SPECIAL_RANGES }>
           Translation::Offset(o) => o + (virt_addr - (i.virtual_range)().start()),
         };
 
-        return Ok((output_addr, i.attribute_fields));
+        return Ok(Some((output_addr, i.attribute_fields)));
       }
     }
 
-    Ok((virt_addr, AttributeFields::default()))
+    Ok(frames.maps_ram(virt_addr, crate::bsp::memory::kernel_end()).then_some((virt_addr, AttributeFields::default())))
   }
 
   /// Print the memory layout

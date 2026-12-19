@@ -13,10 +13,7 @@
 
 use core::arch::global_asm;
 
-use aarch64_cpu::{
-  asm,
-  registers::*,
-};
+use aarch64_cpu::registers::*;
 use tock_registers::interfaces::Writeable;
 
 // Assembly counterpart to this file.
@@ -34,12 +31,12 @@ global_asm!(
 /// 
 /// - Exception return from EL2 must continue excution in EL1 with `kernel_init`
 #[unsafe(no_mangle)]
-pub unsafe extern "C" fn _start_rust(phys_boot_core_stack_end_exclusive_addr: u64) -> ! {
+pub unsafe extern "C" fn _start_rust(phys_boot_core_stack_end_exclusive_addr: u64, firmware: usize) -> ! {
   unsafe { prepare_el2_to_el1_transition(phys_boot_core_stack_end_exclusive_addr); }
 
   // Use `eret` to "return" to EL1
   // This results in execution of `kernel_init` in EL1
-  asm::eret()
+  unsafe { core::arch::asm!("eret", in("x0") firmware, options(noreturn)) }
 }
 
 /// Prepares the transition EL2 -> EL1

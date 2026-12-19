@@ -213,9 +213,9 @@ nm: $(KERNEL_ELF)
 ##------------------------------------------------------------------------------
 ## Testing targets
 ##------------------------------------------------------------------------------
-.PHONY: test test_unit test_diagnostics test_boot test_exceptions test_timers test_scheduler
+.PHONY: test test_unit test_diagnostics test_boot test_exceptions test_timers test_scheduler test_memory
 
-test: test_unit test_diagnostics test_boot test_exceptions test_timers test_scheduler
+test: test_unit test_diagnostics test_boot test_exceptions test_timers test_scheduler test_memory
 
 test_diagnostics:
 	@python3 tests/bsp_diagnostics.py -v
@@ -227,6 +227,14 @@ test_unit:
 
 test_boot: $(KERNEL_BIN)
 	@python3 tests/boot.py $(QEMU_BINARY) $(TEST_MACHINE) $(KERNEL_BIN) normal
+
+MEMORY_DIR = target/memory-test/$(BSP)
+test_memory:
+	@RUSTFLAGS="$(RUSTFLAGS_PEDANTIC)" $(RUSTC_CMD) --target-dir $(MEMORY_DIR) --features memory_test
+	@$(OBJCOPY_CMD) $(MEMORY_DIR)/$(TARGET)/release/kernel $(MEMORY_DIR)/kernel8.img
+	@dtc -I dts -O dtb -o $(MEMORY_DIR)/memory.dtb tests/memory.dts
+	@python3 tests/boot.py $(QEMU_BINARY) $(TEST_MACHINE) $(MEMORY_DIR)/kernel8.img memory
+	@python3 tests/boot.py $(QEMU_BINARY) $(TEST_MACHINE) $(MEMORY_DIR)/kernel8.img fallback
 
 # Test tasks use the real dispatcher without adding wakeups to the deployable image.
 SCHEDULER_DIR = target/scheduler-test/$(BSP)

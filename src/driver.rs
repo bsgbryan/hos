@@ -114,11 +114,11 @@ impl DriverManager {
         panic!("Error initializing {} driver: {}", d.device_driver.compatible(), e);
       }
 
-      // 2. Invoke post init callback - if one exxists
-      if let Some(cb) = &d.post_init_callback {
-        if let Err(e) = unsafe { cb() } {
-          panic!("Error during {} driver post-init callback: {}", d.device_driver.compatible(), e);
-        }
+      // 2. Invoke the optional post-init callback.
+      if let Some(cb) = &d.post_init_callback
+        && let Err(e) = unsafe { cb() }
+      {
+        panic!("Error during {} driver post-init callback: {}", d.device_driver.compatible(), e);
       }
     });
   }

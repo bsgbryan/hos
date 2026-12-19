@@ -255,7 +255,7 @@ impl<const NUM_TABLES: usize> FixedSizeTranslationTable<NUM_TABLES> {
   /// # Safety
   /// 
   /// Modifies a `static mut`; ensure it only happens from here
-  pub unsafe fn populate_tt_entries(&mut self) -> Result<(), &'static str> {
+  pub unsafe fn populate_tt_entries(&mut self, frames: &crate::memory::Frames) -> Result<(), &'static str> {
     for (l2_nr, l2_entry) in self.lvl2.iter_mut().enumerate() {
       *l2_entry = TableDescriptor::from_next_lvl_table_addr(self.lvl3[l2_nr].phys_start_addr_usize());
 
@@ -265,9 +265,10 @@ impl<const NUM_TABLES: usize> FixedSizeTranslationTable<NUM_TABLES> {
           +
           (l3_nr << Granule64KiB::SHIFT);
         
-        let (phys_output_addr, attribute_fields) = bsp::memory::mmu::virt_mem_layout().virt_addr_properties(virt_addr)?;
-
-        *l3_entry = PageDescriptor::from_output_addr(phys_output_addr, &attribute_fields);
+        *l3_entry = match bsp::memory::mmu::virt_mem_layout().virt_addr_properties(virt_addr, frames)? {
+          Some((addr, attrs)) => PageDescriptor::from_output_addr(addr, &attrs),
+          None => PageDescriptor::new_zeroed(),
+        };
       }
     }
 

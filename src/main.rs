@@ -19,7 +19,7 @@ mod cpu;
 mod driver;
 mod exception;
 mod interrupt;
-mod memory;
+pub mod memory;
 mod panic_wait;
 mod print;
 mod runtime;
@@ -27,18 +27,23 @@ mod synchronization;
 pub mod time;
 
 /// Entered once on the boot core at EL1 with asynchronous exceptions masked.
-extern "C" fn kernel_init() -> ! {
+extern "C" fn kernel_init(firmware: usize) -> ! {
   use interrupt::LocalIrq;
   use memory::mmu::interface::MMU;
 
   exception::handling_init();
   let start = time::time_manager().uptime();
 
+  // SAFETY: x0 is the trusted firmware handoff, consumed before page zero disappears.
+  let frames = unsafe { memory::discover(firmware) };
+  let source = frames.source;
+
   // The boot core has exclusive access until the tables and drivers are published.
   unsafe {
-    memory::mmu::mmu().enable_mmu_and_caching().expect("MMU initialization failed");
+    memory::mmu::mmu().enable_mmu_and_caching(&frames).expect("MMU initialization failed");
     bsp::driver::init().expect("BSP initialization failed");
   }
+  memory::install(frames);
   driver::driver_manager().init_drivers();
 
   let (level, name) = exception::current_privilege_level();
@@ -55,10 +60,15 @@ extern "C" fn kernel_init() -> ! {
   info!("Kernel init: {} ns", elapsed.as_nanos());
   info!("Current privilege level: {}", name);
   info!("MMU, caches and boot stack verified");
+  let stats = memory::frame_stats();
+  info!("Memory: {} | {} free, {} reserved (64 KiB frames) | guard verified", source, stats.free, stats.reserved);
   bsp::memory::mmu::virt_mem_layout().print_layout();
   exception::asynchronous::print_state();
   info!("Architectural timer resolution: {} ns", time::time_manager().resolution().as_nanos());
   driver::driver_manager().enumerate();
+
+  #[cfg(feature = "memory_test")]
+  memory::test_memory(firmware);
 
   #[cfg(feature = "exception_test")]
   exception::test_faults();

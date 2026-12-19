@@ -10,7 +10,8 @@
 //! as the boot core's stack.
 //!
 //! +---------------------------------------+
-//! |                                       | 0x0
+//! | Unmapped stack guard                  | 0x0
+//! +---------------------------------------+ 0x1_0000
 //! |                                       |                                ^
 //! | Boot-core Stack                       |                                | stack
 //! |                                       |                                | growth
@@ -38,6 +39,7 @@ use core::cell::UnsafeCell;
 unsafe extern "Rust" {
   static __boot_core_stack_start: u8;
   static __boot_core_stack_end_exclusive: u8;
+  static __kernel_end: u8;
   static __bss_start: u8;
   static __code_start:         UnsafeCell<()>;
   static __code_end_exclusive: UnsafeCell<()>;
@@ -48,14 +50,7 @@ pub(super) mod map {
   /// The inclusive end address of the memory map
   /// End address + 1 must be a power of 2
   /// 
-  /// # Note
-  /// 
-  /// RPi3 and RPi4 boards can have different amounts of RAM
-  /// To make our code lean, for educational purposes, we set the map size of the address space to 4GiB regadless of board
-  /// This way we can map the entire range that we need (end of MMIO for RPi4) in one take
-  /// However, making this tradeoff has the downside of making it possible for the CPU toassert a physical address that is not backed by any DRAM
-  /// (ie: accessing an address close to 4GiB on an RPi3 that comes with only 1GiB of RAM)
-  /// This would result in a crash or other kind of error
+  /// The window includes peripherals; only discovered frames are mapped as free RAM.
   pub const END_INCLUSIVE: usize = 0xFFFF_FFFF;
   pub const GPIO_OFFSET:   usize = 0x0020_0000;
   pub const UART_OFFSET:   usize = 0x0020_1000;
@@ -83,6 +78,10 @@ pub(super) mod map {
   }
 }
 
+pub(crate) fn kernel_end() -> usize { &raw const __kernel_end as usize }
+
+pub(crate) const RAM_LIMIT: usize = map::mmio::START;
+
 /// Start page address of the code segment
 /// 
 /// # Safety
@@ -109,6 +108,7 @@ pub fn verify_boot_layout() -> Result<(), &'static str> {
 
   use crate::common::BootMapping::*;
   for (addr, mapping) in [
+    (0, Unmapped), (bottom - 1, Unmapped), (map::END_INCLUSIVE, Unmapped),
     (bottom, Ram), (top - 1, Ram), (code_start(), Code),
     (code_end_exclusive() - 1, Code), (&raw const __bss_start as usize, Ram),
     (map::mmio::GPIO_START, Device), (map::mmio::PL011_UART_START, Device),

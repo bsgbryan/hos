@@ -71,7 +71,7 @@ static MMU: MemoryManagementUnit = MemoryManagementUnit;
 impl<const AS_SIZE: usize> memory::mmu::AddressSpace<AS_SIZE> {
   /// Checks for architectural restrictions
   pub const fn arch_address_space_size_sanity_checks() {
-    assert!((AS_SIZE % Granule512MiB::SIZE) == 0);
+    assert!(AS_SIZE.is_multiple_of(Granule512MiB::SIZE));
 
     // Check for 48 bit virtual address size as maximum;
     // which is supported by any ARMv8 version
@@ -126,7 +126,7 @@ pub fn mmu() -> &'static impl memory::mmu::interface::MMU { &MMU }
 use memory::mmu::MMUEnableError;
 
 impl memory::mmu::interface::MMU for MemoryManagementUnit {
-  unsafe fn enable_mmu_and_caching(&self) -> Result<(), MMUEnableError> {
+  unsafe fn enable_mmu_and_caching(&self, frames: &crate::memory::Frames) -> Result<(), MMUEnableError> {
     if unlikely(self.is_enabled()) { return Err(MMUEnableError::AlreadyEnabled); }
 
     // Fail early if translation granule is not supported
@@ -137,11 +137,11 @@ impl memory::mmu::interface::MMU for MemoryManagementUnit {
     // Prepare the memory attribute indirection register
     self.set_up_mair();
 
-    // Populate translation tables
+    let tables_ptr = &raw mut KERNEL_TABLES;
     // SAFETY: only the boot core runs, before enabling translation. No further
     // writes are permitted once the hardware can walk these tables.
-    let tables = unsafe { &mut *(&raw mut KERNEL_TABLES) };
-    unsafe { tables.populate_tt_entries() }.map_err(MMUEnableError::Other)?;
+    let tables = unsafe { &mut *tables_ptr };
+    unsafe { tables.populate_tt_entries(frames) }.map_err(MMUEnableError::Other)?;
     barrier::dsb(barrier::SY);
     TTBR0_EL1.set_baddr(tables.phys_base_address());
 

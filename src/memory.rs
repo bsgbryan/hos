@@ -1,7 +1,108 @@
 // SPDX-License-Identifier: MIT OR Apache-2.0
-//
-// Copyright (c) 2025 Bryan Maynard <bsgbryan@gmail.com>
 
-//! Memory Management
+//! Bounded kernel storage and ownership of identity-mapped physical frames.
 
-pub mod mmu;
+pub mod arena;
+pub mod pool;
+pub(crate) mod mmu;
+mod fdt;
+mod physical;
+
+use crate::{
+  bsp::memory::{kernel_end, RAM_LIMIT},
+  exception::asynchronous::Local,
+  interrupt::LocalIrq,
+  synchronization::{BootLock, interface::Mutex},
+};
+pub(crate) use physical::Frames;
+pub use physical::{FRAME_SIZE, FrameStats};
+
+static FRAMES: BootLock<Option<Frames>> = BootLock::new(None);
+
+/// # Safety
+/// Called once before translation, with the bootloader's readable metadata pointer.
+pub(crate) unsafe fn discover(address: usize) -> Frames {
+  let end = kernel_end();
+  unsafe { physical::boot_records(address, end, RAM_LIMIT) }
+    .and_then(|bytes| physical::discover(bytes, address, end, RAM_LIMIT))
+    .unwrap_or_else(Frames::empty)
+}
+
+pub(crate) fn install(frames: Frames) {
+  FRAMES.lock(|slot| {
+    assert!(slot.is_none());
+    *slot = Some(frames);
+  });
+}
+
+fn with_frames<T>(f: impl FnOnce(&mut Frames) -> T) -> T {
+  Local.with_masked(|| FRAMES.lock(|slot| f(slot.as_mut().expect("Frames not initialized"))))
+}
+
+/// Exclusive frame lease. Drop to return it; forgetting it leaks the frame.
+#[must_use]
+pub struct Frame(usize);
+
+impl Frame {
+  /// Identity-mapped physical address. Contents are unspecified, not zeroed.
+  pub fn address(&self) -> usize { self.0 }
+}
+
+impl Drop for Frame {
+  fn drop(&mut self) { with_frames(|frames| frames.release(self.0)); }
+}
+
+/// Claim one frame after memory initialization, or return `None` on exhaustion.
+pub fn alloc_frame() -> Option<Frame> { with_frames(Frames::take).map(Frame) }
+
+/// Snapshot of the boot core's frame allocator after memory initialization.
+pub fn frame_stats() -> FrameStats { with_frames(|frames| frames.stats) }
+
+#[cfg(feature = "memory_test")]
+pub(crate) fn test_memory(firmware: usize) {
+  use crate::common::BootMapping::{Ram, Unmapped};
+  let before = frame_stats();
+  if before.capacity == 0 {
+    assert!(alloc_frame().is_none());
+    assert_eq!(frame_stats(), FrameStats { failures: 1, ..before });
+    Local.with_masked(|| mmu::verify_translation(kernel_end(), Unmapped)).unwrap();
+    crate::info!("Memory: empty fallback verified");
+    return;
+  }
+  let a = alloc_frame().unwrap();
+  let b = alloc_frame().unwrap();
+  let addr = a.address();
+  assert_eq!(addr, kernel_end());
+  assert_eq!(addr % FRAME_SIZE, 0);
+  assert_ne!(addr, b.address());
+  assert_eq!(frame_stats().current, 2);
+  Local.with_masked(|| {
+    mmu::verify_translation(addr, Ram).unwrap();
+    mmu::verify_translation(firmware, Unmapped).unwrap();
+    mmu::verify_translation(0x3f_0000, Ram).unwrap();
+    mmu::verify_translation(0x40_0000, Unmapped).unwrap();
+    mmu::verify_translation(0x41_0000, Unmapped).unwrap();
+    mmu::verify_translation(0x42_0000, Ram).unwrap();
+  });
+  for offset in [0, FRAME_SIZE - 8] {
+    let ptr = (addr + offset) as *mut u64;
+    // SAFETY: a owns this aligned, writable frame through both accesses.
+    unsafe {
+      ptr.write_volatile(0x1234_5678_9abc_def0);
+      assert_eq!(ptr.read_volatile(), 0x1234_5678_9abc_def0);
+    }
+  }
+  drop(a);
+  assert_eq!(alloc_frame().unwrap().address(), addr);
+  drop(b);
+  assert_eq!(frame_stats(), FrameStats { peak: 2, ..before });
+  let pool = pool::Pool::<_, 1>::new();
+  let value = pool.alloc(42).unwrap();
+  assert!(pool.alloc(1).is_err());
+  assert_eq!(value.into_inner(), 42);
+  let mut arena = arena::Arena::<64>::new();
+  assert_eq!(arena.alloc(8, 16).unwrap().as_ptr().addr() % 16, 0);
+  arena.reset();
+  assert_eq!(arena.stats().current, 0);
+  crate::info!("Memory: frame reuse, carveout, pool and arena verified");
+}

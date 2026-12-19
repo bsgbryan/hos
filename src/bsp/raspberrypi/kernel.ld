@@ -30,7 +30,7 @@ PHDRS {
 
 SECTIONS {
     /* The boot stack grows down from the firmware load address. */
-    . = __rpi_phys_dram_start_addr;
+    . = __rpi_phys_dram_start_addr + PAGE_SIZE; /* unmapped stack guard */
 
     .boot_core_stack(NOLOAD): {
         __boot_core_stack_start = .;
@@ -66,6 +66,8 @@ SECTIONS {
 
     .got : { *(.got*) }
     ASSERT(SIZEOF(.got) == 0, "Relocation support not expected")
+
+    __kernel_end = ALIGN(PAGE_SIZE);
 
     /DISCARD/ : { *(.comment*) }
 }

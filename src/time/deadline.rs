@@ -35,7 +35,7 @@ fn validate(now: u64, at: u64) -> Result<(), TimerError> {
 #[derive(Clone, Copy)]
 enum Slot {
   Free,
-  Armed(u64),
+  Armed { at: u64, wake: u64 },
   Ready,
 }
 
@@ -57,7 +57,7 @@ impl<const N: usize> Deadlines<N> {
     if at <= now {
       self.slots[id] = Slot::Ready;
     } else {
-      self.slots[id] = Slot::Armed(at);
+      self.slots[id] = Slot::Armed { at, wake: 0 };
       if self.programmed.is_none_or(|next| at < next) {
         self.programmed = Some(at);
         program(Some(at));
@@ -66,24 +66,35 @@ impl<const N: usize> Deadlines<N> {
     Ok(id)
   }
 
+  /// Attach a task before unmasking IRQs. An already due alarm needs a wake now.
+  pub fn subscribe(&mut self, id: usize, bit: u64) -> u64 {
+    match &mut self.slots[id] {
+      Slot::Armed { wake, .. } => { *wake |= bit; 0 }
+      Slot::Ready => bit,
+      Slot::Free => panic!("Cannot subscribe to a free alarm"),
+    }
+  }
+
   pub fn ready(&self, id: usize) -> bool { matches!(self.slots[id], Slot::Ready) }
 
   pub fn release(&mut self, id: usize, program: impl FnOnce(Option<u64>)) {
     let old = core::mem::replace(&mut self.slots[id], Slot::Free);
-    if matches!(old, Slot::Armed(at) if Some(at) == self.programmed) {
+    if matches!(old, Slot::Armed { at, .. } if Some(at) == self.programmed) {
       self.refresh(None, program);
     }
   }
 
-  pub fn expire(&mut self, now: u64, program: impl FnOnce(Option<u64>)) {
-    self.refresh(Some(now), program);
+  pub fn expire(&mut self, now: u64, program: impl FnOnce(Option<u64>)) -> u64 {
+    self.refresh(Some(now), program)
   }
 
-  fn refresh(&mut self, now: Option<u64>, program: impl FnOnce(Option<u64>)) {
+  fn refresh(&mut self, now: Option<u64>, program: impl FnOnce(Option<u64>)) -> u64 {
     let mut next: Option<u64> = None;
+    let mut ready = 0;
     for slot in &mut self.slots {
-      if let Slot::Armed(at) = *slot {
+      if let Slot::Armed { at, wake } = *slot {
         if now.is_some_and(|t| at <= t) {
+          ready |= wake;
           *slot = Slot::Ready;
         } else {
           next = Some(next.map_or(at, |other| other.min(at)));
@@ -94,5 +105,6 @@ impl<const N: usize> Deadlines<N> {
       self.programmed = next;
       program(next);
     }
+    ready
   }
 }

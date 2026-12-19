@@ -38,8 +38,10 @@ impl<const N: usize> RxQueue<N> {
     }
   }
 
+  pub fn is_empty(&self) -> bool { self.len == 0 }
+
   pub fn pop(&mut self) -> Option<char> {
-    if self.len == 0 { return None; }
+    if self.is_empty() { return None; }
     let byte = self.bytes[self.head];
     self.head = (self.head + 1) & (N - 1);
     self.len -= 1;

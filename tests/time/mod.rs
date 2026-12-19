@@ -8,6 +8,43 @@ fn hz(value: u32) -> NonZeroU32 { NonZeroU32::new(value).unwrap() }
 fn unchanged(next: Option<u64>) { panic!("Unexpected comparator write: {next:?}"); }
 
 #[test]
+#[should_panic(expected = "Cannot subscribe to a free alarm")]
+fn released_slots_cannot_receive_new_subscribers() {
+  let mut queue = Deadlines::<1>::new();
+  let id = queue.schedule(0, 1, |_| {}).unwrap();
+  queue.release(id, |_| {});
+  queue.subscribe(id, 1);
+}
+
+#[test]
+fn tied_deadlines_publish_task_bits_once_and_ignore_ordinary_alarms() {
+  let mut queue = Deadlines::<4>::new();
+  let [a, b, later, _ordinary] = [10, 10, 20, 10].map(|at| queue.schedule(0, at, |_| {}).unwrap());
+  assert_eq!(queue.subscribe(a, 1), 0);
+  assert_eq!(queue.subscribe(b, 1 << 63), 0);
+  assert_eq!(queue.subscribe(later, 2), 0);
+  assert_eq!(queue.expire(9, unchanged), 0);
+  assert_eq!(queue.expire(10, |_| {}), (1 << 63) | 1);
+  assert_eq!(queue.expire(11, unchanged), 0);
+  assert_eq!(queue.expire(20, |_| {}), 2);
+  assert_eq!(queue.expire(30, unchanged), 0);
+}
+
+#[test]
+fn immediate_subscriptions_wake_without_irq_and_cancelled_slots_forget_their_owner() {
+  let mut queue = Deadlines::<1>::new();
+  let id = queue.schedule(10, 10, unchanged).unwrap();
+  assert_eq!(queue.subscribe(id, 4), 4);
+  queue.release(id, unchanged);
+  let id = queue.schedule(10, 20, |_| {}).unwrap();
+  assert_eq!(queue.subscribe(id, 8), 0);
+  queue.release(id, |_| {});
+  assert_eq!(queue.schedule(10, 30, |_| {}), Ok(id));
+  assert_eq!(queue.expire(20, unchanged), 0);
+  assert_eq!(queue.expire(30, |_| {}), 0);
+}
+
+#[test]
 fn relative_delays_round_up_even_below_one_tick() {
   assert_eq!(ticks(Duration::ZERO, hz(3)), Ok(0));
   assert_eq!(ticks(Duration::from_nanos(1), hz(3)), Ok(1));

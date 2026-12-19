@@ -213,9 +213,9 @@ nm: $(KERNEL_ELF)
 ##------------------------------------------------------------------------------
 ## Testing targets
 ##------------------------------------------------------------------------------
-.PHONY: test test_unit test_diagnostics test_boot test_exceptions test_timers
+.PHONY: test test_unit test_diagnostics test_boot test_exceptions test_timers test_scheduler
 
-test: test_unit test_diagnostics test_boot test_exceptions test_timers
+test: test_unit test_diagnostics test_boot test_exceptions test_timers test_scheduler
 
 test_diagnostics:
 	@python3 tests/bsp_diagnostics.py -v
@@ -227,6 +227,13 @@ test_unit:
 
 test_boot: $(KERNEL_BIN)
 	@python3 tests/boot.py $(QEMU_BINARY) $(TEST_MACHINE) $(KERNEL_BIN) normal
+
+# Test tasks use the real dispatcher without adding wakeups to the deployable image.
+SCHEDULER_DIR = target/scheduler-test/$(BSP)
+test_scheduler:
+	@RUSTFLAGS="$(RUSTFLAGS_PEDANTIC)" $(RUSTC_CMD) --target-dir $(SCHEDULER_DIR) --features scheduler_test
+	@$(OBJCOPY_CMD) $(SCHEDULER_DIR)/$(TARGET)/release/kernel $(SCHEDULER_DIR)/kernel8.img
+	@python3 tests/boot.py $(QEMU_BINARY) $(TEST_MACHINE) $(SCHEDULER_DIR)/kernel8.img scheduler
 
 # Keep timed waits and the UART handshake out of normal boot.
 TIMER_DIR = target/timer-test/$(BSP)

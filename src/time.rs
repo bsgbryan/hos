@@ -35,7 +35,8 @@ pub(crate) fn init() { arch_time::program(None); }
 
 /// IRQ entry masks local interrupts. Never run user code or convert durations here.
 pub(crate) fn handle_irq() {
-  DEADLINES.lock(|queue| queue.expire(arch_time::now(), arch_time::program));
+  let ready = DEADLINES.lock(|queue| queue.expire(arch_time::now(), arch_time::program));
+  crate::runtime::wake_tasks(ready);
 }
 
 /// Exclusive ownership of a slot. Dropping an alarm cancels it and frees the slot.
@@ -82,8 +83,14 @@ impl TimeManager {
   /// Reserve one of 16 slots. Deadlines already reached are immediately ready.
   /// Future deadlines may not cross a 56-bit physical counter boundary.
   pub fn schedule_at(&self, at: u64) -> Result<Alarm, TimerError> {
+    self.schedule_wake(at, 0)
+  }
+
+  pub(crate) fn schedule_wake(&self, at: u64, bit: u64) -> Result<Alarm, TimerError> {
     Local.with_masked(|| DEADLINES.lock(|queue| {
-      queue.schedule(self.now(), at, arch_time::program).map(|id| Alarm { id })
+      let id = queue.schedule(self.now(), at, arch_time::program)?;
+      if bit != 0 { crate::runtime::wake_tasks(queue.subscribe(id, bit)); }
+      Ok(Alarm { id })
     }))
   }
 

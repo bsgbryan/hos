@@ -6,21 +6,51 @@ Head over to the [Wiki](https://github.com/bsgbryan/hos/wiki) for info and/or if
 
 # Status
 
-HOS boots to an interrupt-driven UART echo console. The Pi 3 and 4 images have been tested in QEMU, not yet on physical boards. `make qemu` starts the existing Docker-based Pi 3 session.
+HOS runs a cooperative, tickless scheduler with an interrupt-driven UART echo task. The Pi 3 and 4 images have been tested in QEMU, not yet on physical boards. `make qemu` starts the existing Docker-based Pi 3 session.
+
+## Cooperative tasks
+
+`src/runtime.rs` registers a fixed array of 1–64 tasks on core 0. Each index is a permanent ID in a 64-bit ready bitmap; bit 0 belongs to the console. Each callback captures its own state and uses the shared kernel stack. No task heap, thread stack or periodic scheduler tick is required.
+
+Publish the corresponding bit in `READY` to start a task or notify it from an interrupt. Repeated notifications coalesce, so store actual data in a queue. The dispatcher takes one snapshot and runs each selected task once in index order, with IRQs enabled. New notifications and yields go into the next snapshot. Only the empty check and `WFI` need to be atomic with respect to local IRQs.
+
+Return one of the following from each bounded callback:
+
+- `Step::Wait` — stay dormant until another notification.
+- `Step::Yield` — run again next round, after other tasks in this round.
+- `Step::SleepUntil(at)` — wake at an absolute counter deadline or on an earlier external notification. Starting the next turn drops the previous alarm. An already elapsed deadline schedules the next round without sleeping.
+
+For example, to add a second task inside `runtime::run`, initialize its state and register it alongside the echo task before dispatching:
+
+```rust
+let mut remaining = 3;
+let mut worker = || {
+  remaining -= 1;
+  if remaining == 0 { scheduler::Step::Wait } else { scheduler::Step::Yield }
+};
+let mut scheduler = Scheduler::new(&READY, clock, [
+  Task::new(budget, &mut echo),
+  Task::new(budget, &mut worker),
+]);
+READY.publish(1 << 1);
+loop { dispatch(&mut scheduler); }
+```
+
+Task budgets are **diagnostic, not preemptive**. `scheduler.tasks[id].stats` records turns, total and maximum elapsed counter ticks (including time interrupted), and turns exceeding the budget. A task that never returns blocks every other foreground task. Use nonblocking I/O and return `SleepUntil` rather than calling `sleep_for` or `Alarm::wait` inside a callback. The shared alarm table holds 16 alarms, not 64. Failure to arm a task returns its ID and timer error to the kernel, which stops with a diagnostic rather than silently losing the wakeup.
 
 ## UART interrupts and idle
 
 Only core 0 runs. The Pi 3 routes BCM peripheral IRQ 57 through the local GPU interrupt route. The Pi 4 uses GIC-400 SPI 121 (interrupt ID 153). The kernel takes ownership of the controller, routes UART and physical timer interrupts and unmasks only IRQs at EL1. Debug, SError and FIQ stay masked.
 
-PL011 receive and receive-timeout interrupts move up to 32 bytes per handler into a static 256-byte queue. On overflow the oldest queued bytes are retained and new input is discarded. The handler never waits for input or prints. The foreground converts carriage return to newline and echoes bytes using synchronous TX; it can still wait for space in the TX FIFO.
+PL011 receive and receive-timeout interrupts move up to 32 bytes per handler into a static 256-byte queue. On overflow the oldest queued bytes are retained and new input is discarded. The handler never waits for input or prints. The echo task converts carriage return to newline and processes at most 16 characters per turn with a 1 ms budget. If TX is full, it retains the unsent character and retries after one 8N1 frame (11 µs at 921600 baud) or an earlier notification. Boot and panic diagnostics still use synchronous TX.
 
-When the queue is empty, the foreground masks local IRQs across the queue check and `WFI`. An IRQ that arrives during this window stays pending and wakes the CPU. Restoring the IRQ mask lets the handler run before the next check. This protocol assumes one active core, not multicore mutual exclusion.
+When no tasks are ready, the foreground masks local IRQs across the bitmap check and `WFI`. An IRQ that arrives during this window stays pending and wakes the CPU. Restoring the IRQ mask lets the handler run before the next check. This protocol assumes one active core, not multicore mutual exclusion.
 
 ## Tickless time and deadlines
 
 The EL1 physical counter runs continuously. HOS programs `CNTP_CVAL_EL0` only for the earliest outstanding deadline and disables `CNTP_CTL_EL0` when none remain. There is no periodic tick. The Pi 3 uses core 0's `CNTPNSIRQ` input (bit 1); the Pi 4 uses banked PPI 14 (GIC ID 30). The timer handler marks **all** due alarms ready and rearms the comparator before returning. No application code runs in the handler.
 
-From foreground kernel code after IRQ setup, in a function returning `Result<(), crate::time::TimerError>`:
+For blocking use **before** entering the scheduler, after IRQ setup, in a function returning `Result<(), crate::time::TimerError>`:
 
 ```rust
 use core::time::Duration;
@@ -35,7 +65,7 @@ clock.sleep_for(Duration::from_millis(10))?;
 
 - `now()` and `schedule_at()` use absolute counter ticks, not nanoseconds or CPU cycles. `frequency()` returns ticks per second. Relative delays round fractional ticks up. Arithmetic overflow or crossing a possible 56-bit counter wrap returns `OutOfRange`.
 - `schedule_at()` reserves one of 16 static slots or returns `Full`. `is_ready()` observes completion without consuming it. `wait()` consumes the alarm; dropping it early cancels it. Completed alarms retain their slots until consumed or dropped.
-- `sleep_until(at)` and `sleep_for(duration)` use the same IRQ-safe `WFI` wait as the UART. Zero and elapsed delays return immediately. An unrelated wakeup does not complete a delay. UART reception continues during sleep, but foreground echo waits for the sleeper to resume. This is not a task scheduler.
+- `sleep_until(at)` and `sleep_for(duration)` use the same IRQ-safe `WFI` wait as the UART. Zero and elapsed delays return immediately. An unrelated wakeup does not complete a delay. UART reception continues during a blocking sleep, but the entire foreground waits. Scheduled tasks use the nonblocking `Step::SleepUntil` instead.
 - Only Pi 3 GPIO initialization still spins for the two required microsecond delays before IRQs are enabled. Normal boot does not schedule demonstration timers.
 
 ## Editor and Cargo checks
@@ -55,7 +85,8 @@ Use nightly Rust with `aarch64-unknown-none-softfloat`, `llvm-tools-preview`, an
 make test_unit         # Host Rust tests only
 make test_diagnostics  # Cargo BSP selection checks, no QEMU required
 make test_timers       # Separate one-shot timer image (default Pi 3; BSP=rpi4 for Pi 4)
-make test BSP=rpi3     # Host tests, BSP checks, normal boot + serial I/O, exceptions and timers
+make test_scheduler    # Three cooperative tasks, UART and shared timer wakeups
+make test BSP=rpi3     # Host tests, BSP checks, normal boot, exceptions, timers and scheduler
 make test BSP=rpi4     # Same checks for the Pi 4
 ```
 
@@ -64,6 +95,8 @@ make test BSP=rpi4     # Same checks for the Pi 4
 `make test_unit` includes simulated interrupt controllers, queue overflow and wraparound, IRQ mask restoration, spurious wakeups and the check-to-sleep race. `make test_boot` uses QEMU's TCG `int,in_asm` trace to check for `WFI` and repeated core 0 IRQ delivery. It verifies isolated bytes, binary bursts larger in total than the queue, and carriage-return conversion. `make test_exceptions` builds a separate image under `target/exception-test/`, checks recovery from the 8 GiB probe, then verifies the fatal 9 GiB abort report. Normal images never skip faulting instructions. Each emulator session has a 10-second timeout.
 
 `make test_timers` builds under `target/timer-test/` without replacing the deployable image. It checks physical compare readback, tied and out-of-order deadlines, cancellation, capacity, and a 150 ms delay with intervening UART and timer IRQs. The test checks elapsed **guest** ticks, the IRQ count and serial echo after disarming. The timing tolerance allows for emulator latency; it is not a hardware latency guarantee.
+
+`make test_scheduler` runs a separate image under `target/scheduler-test/`. Two stateful tasks demonstrate fair yielding, sharing one timer deadline, and reporting a budget overrun. The test requires UART echo while both tasks sleep and after they resume, and checks the IRQ count. The normal image has no demonstration tasks.
 
 `Kernel init` measures elapsed architectural counter time from just after vector setup through MMU, driver and boot checks, before diagnostic output. It excludes firmware, assembly startup and serial printing. QEMU timings are not hardware benchmarks. The boot checks sample stack, code, BSS and peripheral translations; they do not discover installed RAM or measure worst-case stack usage.
 

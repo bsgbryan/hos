@@ -1,6 +1,6 @@
 [package]
 name = "hos"
-version = "0.13.0"
+version = "0.14.0"
 authors = ["Bryan Maynard <bsgbryan@gmail.com>"]
 edition = "2024"
 
@@ -11,6 +11,7 @@ lto = true
 default = []
 exception_test = []
 timer_test = []
+scheduler_test = []
 bsp_rpi3 = ["tock-registers"]
 bsp_rpi4 = ["tock-registers"]
 

@@ -221,13 +221,16 @@ impl PL011Uart {
     Some(self.registers.DR.get() as u8)
   }
 
-  pub fn handle_rx_irq(&self) {
-    // IRQ entry already masks local IRQs. Never take a TX lock or wait for input here.
-    self.rx.lock(|queue| queue.service(
-      self.registers.MIS.get(),
-      |pending| self.registers.ICR.set(pending),
-      || self.try_read(),
-    ));
+  pub fn handle_rx_irq(&self) -> bool {
+    // Publish readiness only after the queue is updated and its lock released.
+    self.rx.lock(|queue| {
+      queue.service(
+        self.registers.MIS.get(),
+        |pending| self.registers.ICR.set(pending),
+        || self.try_read(),
+      );
+      !queue.is_empty()
+    })
   }
 
   /// Block execution until the last buffered character has been physically put in the TX wire
@@ -243,7 +246,10 @@ impl PL011Uart {
 // TX belongs to foreground code. The IRQ only reads DR and never needs this writer.
 impl fmt::Write for &PL011Uart {
   fn write_str(&mut self, s: &str) -> fmt::Result {
-    for c in s.chars() { console::interface::Write::write_char(*self, c); }
+    // Boot and panic diagnostics remain synchronous; scheduled echo never spins.
+    for c in s.chars() {
+      while !console::interface::Write::try_write_char(*self, c) { cpu::nop(); }
+    }
     Ok(())
   }
 }
@@ -263,9 +269,10 @@ impl driver::interface::DeviceDriver for PL011Uart {
 }
 
 impl console::interface::Write for PL011Uart {
-  fn write_char(&self, c: char) {
-    while self.registers.FR.matches_all(FR::TXFF::SET) { cpu::nop(); }
+  fn try_write_char(&self, c: char) -> bool {
+    if self.registers.FR.matches_all(FR::TXFF::SET) { return false; }
     self.registers.DR.set(c as u32);
+    true
   }
 
   fn write_fmt(&self, args: core::fmt::Arguments) -> fmt::Result {
@@ -275,8 +282,8 @@ impl console::interface::Write for PL011Uart {
 }
 
 impl console::interface::Read for PL011Uart {
-  fn read_char(&self) -> char {
-    Local.wait_for(|| self.rx.lock(|queue| queue.pop()))
+  fn try_read_char(&self) -> Option<char> {
+    Local.with_masked(|| self.rx.lock(|queue| queue.pop()))
   }
 
   fn clear_rx(&self) {

@@ -27,7 +27,9 @@ pub fn enable_irqs() {
 }
 
 pub fn handle_irq() -> Result<(), u32> {
-  controller().dispatch(|| PL011_UART.handle_rx_irq(), crate::time::handle_irq)
+  controller().dispatch(|| {
+    if PL011_UART.handle_rx_irq() { crate::runtime::wake_console(); }
+  }, crate::time::handle_irq)
 }
 
 static PL011_UART: device_driver::PL011Uart = unsafe { device_driver::PL011Uart::new(mmio::PL011_UART_START) };

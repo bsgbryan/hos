@@ -1,6 +1,7 @@
 # SPDX-License-Identifier: MIT OR Apache-2.0
 """Bounded serial tests of the actual stripped firmware image in native QEMU."""
 
+import json
 import os
 import re
 import select
@@ -33,6 +34,11 @@ def expect(pattern):
 
 
 _, qemu, machine, image, mode = sys.argv
+metadata = json.loads(subprocess.check_output(
+    ['cargo', 'metadata', '--locked', '--no-deps', '--format-version=1'],
+    cwd=Path(__file__).resolve().parents[1], timeout=10,
+))
+version = next(pkg['version'] for pkg in metadata['packages'] if pkg['name'] == 'hos')
 board, mmio = {
     'raspi3b': (b'3', b'0x3f000000 - 0x4000ffff'),
     'raspi4b': (b'4', b'0xfe000000 - 0xff84ffff'),
@@ -47,6 +53,7 @@ with tempfile.TemporaryDirectory() as trace_dir, subprocess.Popen(
     stdin=subprocess.PIPE, stdout=subprocess.PIPE,
 ) as vm:
     try:
+        expect(b'hos v' + re.escape(version.encode()) + b'\n')
         expect(b'Booting on: Raspberry Pi ' + board)
         elapsed = expect(rb'Kernel init: ([0-9]+) ns').group(1)
         expect(b'Current privilege level: EL1')
@@ -75,6 +82,20 @@ with tempfile.TemporaryDirectory() as trace_dir, subprocess.Popen(
                 expect(b'^' + re.escape(sent.replace(b'\r', b'\n')))
             if pending or select.select([vm.stdout], [], [], 0.02)[0]:
                 raise RuntimeError('Unexpected extra serial output after echo')
+        elif mode == 'scheduler':
+            expect(b'Scheduler: first yields\n')
+            expect(b'Scheduler: second runs\n')
+            expect(b'Scheduler: send byte while sleeping\n')
+            if vm.stdin is None:
+                raise RuntimeError('QEMU stdin pipe is unavailable')
+            vm.stdin.write(b'S')
+            vm.stdin.flush()
+            expect(b'^S')
+            expect(b'Scheduler: tied wakeups, UART and overrun accounting verified')
+            expect(b'HOS ready: UART echo\n')
+            vm.stdin.write(b'!')
+            vm.stdin.flush()
+            expect(b'^!')
         elif mode == 'timers':
             expect(b'Timer: ordered and tied deadlines delivered')
             expect(b'Timer: cancelled and disarmed')
@@ -115,11 +136,13 @@ with tempfile.TemporaryDirectory() as trace_dir, subprocess.Popen(
         except subprocess.TimeoutExpired:
             vm.kill()
             vm.wait(timeout=2)
-    if mode in ('normal', 'timers'):
+    if mode in ('normal', 'timers', 'scheduler'):
         trace = (Path(trace_dir) / 'qemu.log').read_bytes()
         if not re.search(rb'\bwfi\b', trace):
             raise RuntimeError('No WFI in the executed instruction blocks')
         irqs = trace.count(b'[IRQ] on CPU 0')
+        if mode == 'scheduler' and irqs != 3:
+            raise RuntimeError(f'Expected one tied deadline and two UART IRQs, got {irqs}')
         # Four one-shot deadlines (including the intermediate alarm) and two UART IRQs.
         if mode == 'timers' and irqs != 6:
             raise RuntimeError(f'Expected six core 0 wakeups, got {irqs}')

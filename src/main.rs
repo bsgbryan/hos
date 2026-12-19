@@ -22,6 +22,7 @@ mod interrupt;
 mod memory;
 mod panic_wait;
 mod print;
+mod runtime;
 mod synchronization;
 pub mod time;
 
@@ -65,8 +66,5 @@ extern "C" fn kernel_init() -> ! {
   #[cfg(feature = "timer_test")]
   time::test_timers();
 
-  info!("HOS ready: UART echo");
-  loop {
-    uart.write_char(uart.read_char());
-  }
+  runtime::run(uart)
 }

@@ -12,7 +12,7 @@ pub struct NullConsole;
 pub static NULL_CONSOLE: NullConsole = NullConsole {};
 
 impl interface::Write for NullConsole {
-  fn write_char(&self, _c: char) {}
+  fn try_write_char(&self, _c: char) -> bool { true }
 
   fn write_fmt(&self, _args: fmt::Arguments) -> fmt::Result {
     fmt::Result::Ok(())

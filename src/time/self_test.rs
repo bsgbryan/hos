@@ -52,6 +52,6 @@ pub(crate) fn test_timers() {
   let elapsed = clock.now() - start;
   assert!(intermediate.is_ready());
   assert_eq!(armed(), None);
-  assert_eq!(console().read_char(), 'T');
+  assert_eq!(console().try_read_char(), Some('T'));
   info!("Timer: elapsed {} ticks at {} Hz", elapsed, clock.frequency());
 }

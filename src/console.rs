@@ -16,8 +16,8 @@ pub mod interface {
 
   /// Console write functions
   pub trait Write {
-    /// Write a single character
-    fn write_char(&self, c: char);
+    /// Return false without consuming the character if the transmitter is full.
+    fn try_write_char(&self, c: char) -> bool;
 
     /// Write a Rust format string
     fn write_fmt(&self, args: fmt::Arguments) -> fmt::Result;
@@ -28,10 +28,8 @@ pub mod interface {
 
   /// Console read functions
   pub trait Read {
-    /// Read a single character
-    fn read_char(&self) -> char {
-      ' '
-    }
+    /// Consume one queued character without waiting for input.
+    fn try_read_char(&self) -> Option<char> { None }
 
     /// Clear the RX buffer
     fn clear_rx(&self);

@@ -8,6 +8,9 @@ mod controllers;
 #[path = "../src/bsp/device_driver/uart_rx.rs"]
 mod uart_rx;
 mod irq;
+#[path = "../src/time/deadline.rs"]
+mod deadline;
+mod time;
 
 #[path = "../src/common.rs"]
 mod common;

@@ -18,14 +18,16 @@ use crate::{
 
 use super::{interrupt::controller, memory::map::mmio};
 
+/// Clear inherited timer state before routing either IRQ to the boot core.
 /// Called with local IRQs masked, after GPIO, PL011 and exception vector setup.
-pub fn enable_uart_irq() {
+pub fn enable_irqs() {
+  crate::time::init();
   PL011_UART.enable_rx_irq();
-  controller().enable_uart();
+  controller().enable_sources();
 }
 
 pub fn handle_irq() -> Result<(), u32> {
-  controller().dispatch(|| PL011_UART.handle_rx_irq())
+  controller().dispatch(|| PL011_UART.handle_rx_irq(), crate::time::handle_irq)
 }
 
 static PL011_UART: device_driver::PL011Uart = unsafe { device_driver::PL011Uart::new(mmio::PL011_UART_START) };

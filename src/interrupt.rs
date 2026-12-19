@@ -1,13 +1,13 @@
 // SPDX-License-Identifier: MIT OR Apache-2.0
 
-//! Single-core interrupt dispatch and receive-side synchronization.
+//! Single-core interrupt dispatch and event waits.
 
 pub trait InterruptController {
   /// Called once while local IRQs are still masked.
-  fn enable_uart(&self);
+  fn enable_sources(&self);
 
   /// Spurious IRQs are harmless. Report unexpected sources rather than looping forever.
-  fn dispatch(&self, uart: impl FnOnce()) -> Result<(), u32>;
+  fn dispatch(&self, uart: impl FnOnce(), timer: impl FnOnce()) -> Result<(), u32>;
 }
 
 /// Only the I bit of DAIF belongs to this interface. Never unmask a caller's IRQs.
@@ -32,7 +32,7 @@ pub trait LocalIrq {
   /// The producer runs only in an IRQ on this core. An IRQ arriving between
   /// the empty check and WFI stays pending, wakes WFI, then runs on unmask.
   fn wait_for<T>(&self, mut take: impl FnMut() -> Option<T>) -> T where Self: Sized {
-    assert!(!self.masked(), "Blocking receive requires enabled IRQs");
+    assert!(!self.masked(), "Blocking wait requires enabled IRQs");
     loop {
       let item = self.with_masked(|| {
         let item = take();

@@ -1,41 +1,107 @@
 // SPDX-License-Identifier: MIT OR Apache-2.0
-//
 // Copyright (c) 2025 Bryan Maynard <bsgbryan@gmail.com>
 
-//! Timer primitives
+//! Tickless boot-core timers. Absolute times are physical counter ticks, not CPU cycles.
 
-#[cfg(target_arch = "aarch64")]
 #[path = "_arch/aarch64/time.rs"]
 mod arch_time;
+mod deadline;
 
-use core::time::Duration;
+#[cfg(feature = "timer_test")]
+mod self_test;
+#[cfg(feature = "timer_test")]
+pub(crate) use self_test::test_timers;
 
+use core::{num::NonZeroU32, time::Duration};
+use crate::{
+  exception::asynchronous::Local,
+  interrupt::LocalIrq,
+  synchronization::{BootLock, interface::Mutex},
+};
+use deadline::Deadlines;
+pub use deadline::TimerError;
+
+/// System clock and one-shot alarm service.
 pub struct TimeManager;
 
-static TIME_MANAGER: TimeManager = TimeManager::new();
+static TIME_MANAGER: TimeManager = TimeManager;
+static DEADLINES: BootLock<Deadlines<16>> = BootLock::new(Deadlines::new());
 
-pub fn time_manager() -> &'static TimeManager {
-  &TIME_MANAGER
+/// Access the system time service.
+pub fn time_manager() -> &'static TimeManager { &TIME_MANAGER }
+
+/// Called once before the controller is enabled, with local IRQs masked.
+pub(crate) fn init() { arch_time::program(None); }
+
+/// IRQ entry masks local interrupts. Never run user code or convert durations here.
+pub(crate) fn handle_irq() {
+  DEADLINES.lock(|queue| queue.expire(arch_time::now(), arch_time::program));
+}
+
+/// Exclusive ownership of a slot. Dropping an alarm cancels it and frees the slot.
+#[must_use = "dropping the alarm cancels it"]
+pub struct Alarm { id: usize }
+
+impl Alarm {
+  /// True after the deadline has been delivered; this does not consume the alarm.
+  pub fn is_ready(&self) -> bool {
+    Local.with_masked(|| DEADLINES.lock(|queue| queue.ready(self.id)))
+  }
+
+  /// Sleep until this alarm fires, then release its slot. Requires IRQs enabled.
+  pub fn wait(self) {
+    Local.wait_for(|| DEADLINES.lock(|queue| queue.ready(self.id).then_some(())));
+  }
+}
+
+impl Drop for Alarm {
+  fn drop(&mut self) {
+    Local.with_masked(|| DEADLINES.lock(|queue| queue.release(self.id, arch_time::program)));
+  }
 }
 
 impl TimeManager {
-  /// Create an instance
-  pub const fn new() -> Self { Self }
+  /// Counter ticks per second, independent of CPU clock scaling.
+  pub fn frequency(&self) -> NonZeroU32 { arch_time::frequency() }
 
-  /// The timer's resolution
-  pub fn resolution(&self) -> Duration {
-    arch_time::resolution()
+  /// Physical counter value sampled after an instruction barrier.
+  pub fn now(&self) -> u64 { arch_time::now() }
+
+  /// The timer's resolution, truncated to nanoseconds.
+  pub fn resolution(&self) -> Duration { crate::common::counter_duration(1, self.frequency()) }
+
+  /// Time since device power-on, including firmware and bootloaders.
+  pub fn uptime(&self) -> Duration { crate::common::counter_duration(self.now(), self.frequency()) }
+
+  /// Compute an absolute counter value, rounding fractional ticks up.
+  /// Reject overflow and intervals spanning a possible 56-bit counter wrap.
+  pub fn deadline_after(&self, duration: Duration) -> Result<u64, TimerError> {
+    deadline::after(self.now(), duration, self.frequency())
   }
 
-  /// The duration since device power-on
-  /// This includes time consumed by firmware and bootloaders
-  pub fn uptime(&self) -> Duration {
-    arch_time::uptime()
+  /// Reserve one of 16 slots. Deadlines already reached are immediately ready.
+  /// Future deadlines may not cross a 56-bit physical counter boundary.
+  pub fn schedule_at(&self, at: u64) -> Result<Alarm, TimerError> {
+    Local.with_masked(|| DEADLINES.lock(|queue| {
+      queue.schedule(self.now(), at, arch_time::program).map(|id| Alarm { id })
+    }))
   }
 
-  /// Spin for a given duration
+  /// Wait for an absolute deadline without polling. Requires IRQs enabled.
+  pub fn sleep_until(&self, at: u64) -> Result<(), TimerError> {
+    if at > self.now() { self.schedule_at(at)?.wait(); }
+    Ok(())
+  }
+
+  /// Wait for a relative delay without polling. Other IRQs remain serviceable.
+  pub fn sleep_for(&self, duration: Duration) -> Result<(), TimerError> {
+    self.sleep_until(self.deadline_after(duration)?)
+  }
+
+  /// Pi 3 GPIO pull setup needs microsecond delays before IRQ routing exists.
   #[cfg(feature = "bsp_rpi3")]
-  pub fn spin_for(&self, duration: Duration) {
-    arch_time::spin_for(duration);
+  pub(crate) fn spin_for(&self, duration: Duration) {
+    let ticks = deadline::ticks(duration, self.frequency()).expect("GPIO delay out of range");
+    arch_time::spin_ticks(ticks);
   }
 }

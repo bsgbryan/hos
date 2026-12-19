@@ -79,7 +79,7 @@ fn spurious_wakeup_rechecks_queue_before_waiting_again() {
 }
 
 #[test]
-#[should_panic(expected = "Blocking receive requires enabled IRQs")]
+#[should_panic(expected = "Blocking wait requires enabled IRQs")]
 fn blocking_in_irq_context_is_rejected() {
   let core = Core::default();
   core.mask();
@@ -157,7 +157,7 @@ fn continuous_input_is_serviced_in_bounded_batches() {
 }
 
 #[derive(Debug, PartialEq)]
-enum Op { Read(usize), Write(usize, u32), Sync, Uart }
+enum Op { Read(usize), Write(usize, u32), Sync, Uart, Timer }
 use Op::*;
 
 #[derive(Default)]
@@ -179,43 +179,48 @@ impl Registers for Bus {
 }
 
 #[test]
-fn bcm_routes_only_uart_to_the_boot_core() {
+fn bcm_routes_uart_and_physical_timer_to_the_boot_core() {
   let ctl = Bcm(Bus::default());
   ctl.0.values.borrow_mut().insert(0x4000_000c, 0xf);
-  ctl.enable_uart();
+  ctl.enable_sources();
   assert_eq!(ctl.0.ops.take(), [
     Write(0x3f00_b21c, u32::MAX), Write(0x3f00_b220, u32::MAX), Write(0x3f00_b224, 0xff),
-    Sync, Read(0x4000_000c), Write(0x4000_000c, 0xc), Sync, Write(0x3f00_b214, 1 << 25), Sync,
+    Sync, Write(0x4000_0040, 2), Read(0x4000_000c), Write(0x4000_000c, 0xc), Sync, Write(0x3f00_b214, 1 << 25), Sync,
   ]);
 }
 
 #[test]
 fn bcm_dispatches_pending_uart_and_distinguishes_spurious_from_unknown() {
   let ctl = Bcm(Bus::default());
-  assert_eq!(ctl.dispatch(|| unreachable!()), Ok(()));
+  assert_eq!(ctl.dispatch(|| unreachable!(), || unreachable!()), Ok(()));
   ctl.0.values.borrow_mut().insert(0x4000_0060, 0x100);
-  assert_eq!(ctl.dispatch(|| unreachable!()), Ok(()));
-  ctl.0.values.borrow_mut().insert(0x4000_0060, 0x102);
-  assert_eq!(ctl.dispatch(|| unreachable!()), Err(2));
+  assert_eq!(ctl.dispatch(|| unreachable!(), || unreachable!()), Ok(()));
+  ctl.0.values.borrow_mut().insert(0x4000_0060, 0x104);
+  assert_eq!(ctl.dispatch(|| unreachable!(), || unreachable!()), Err(4));
+  ctl.0.values.borrow_mut().insert(0x4000_0060, 0x100);
   ctl.0.values.borrow_mut().insert(0x3f00_b200, 4);
-  assert_eq!(ctl.dispatch(|| unreachable!()), Err(4));
+  assert_eq!(ctl.dispatch(|| unreachable!(), || unreachable!()), Err(4));
   ctl.0.values.borrow_mut().insert(0x3f00_b208, 1 << 25);
   ctl.0.ops.take();
-  ctl.dispatch(|| ctl.0.ops.borrow_mut().push(Uart)).unwrap();
-  assert_eq!(ctl.0.ops.take(), [Read(0x3f00_b208), Sync, Uart, Sync]);
+  ctl.dispatch(|| ctl.0.ops.borrow_mut().push(Uart), || unreachable!()).unwrap();
+  assert_eq!(ctl.0.ops.take(), [Read(0x4000_0060), Sync, Read(0x3f00_b208), Sync, Uart, Sync]);
 }
 
 #[test]
 fn gic_programs_spi_121_level_priority_and_cpu_without_changing_neighbors() {
   let ctl = Gic(Bus::default());
   ctl.0.values.borrow_mut().extend([
-    (0xff84_1004, 6), (0xff84_1c24, u32::MAX),
+    (0xff84_141c, 0xabcd_1234), (0xff84_1004, 6), (0xff84_1c24, u32::MAX),
     (0xff84_1498, 0xaabb_ccdd), (0xff84_1898, 0x1122_3344),
   ]);
-  ctl.enable_uart();
+  ctl.enable_sources();
   let regs = ctl.0.values.borrow();
   for bank in 0..7 { assert_eq!(regs[&(0xff84_1180 + bank * 4)], u32::MAX); }
   assert!(!regs.contains_key(&0xff84_119c));
+  assert_eq!(regs[&0xff84_1280], 1 << 30);
+  assert_eq!(regs[&0xff84_1100], 1 << 30);
+  assert_eq!(regs[&0xff84_141c], 0xab40_1234);
+  assert!(!regs.contains_key(&0xff84_181c));
   assert_eq!(regs[&0xff84_1290], 1 << 25);
   assert_eq!(regs[&0xff84_1c24], u32::MAX ^ (2 << 18));
   assert_eq!(regs[&0xff84_1498], 0xaabb_80dd);
@@ -231,10 +236,10 @@ fn gic_programs_spi_121_level_priority_and_cpu_without_changing_neighbors() {
 fn gic_completes_original_token_after_service_even_for_unexpected_sources() {
   let ctl = Gic(Bus::default());
   ctl.0.values.borrow_mut().insert(0xff84_200c, 153);
-  ctl.dispatch(|| ctl.0.ops.borrow_mut().push(Uart)).unwrap();
+  ctl.dispatch(|| ctl.0.ops.borrow_mut().push(Uart), || unreachable!()).unwrap();
   assert_eq!(ctl.0.ops.take(), [Read(0xff84_200c), Uart, Sync, Write(0xff84_2010, 153), Sync]);
   ctl.0.values.borrow_mut().insert(0xff84_200c, 0x803);
-  assert_eq!(ctl.dispatch(|| unreachable!()), Err(3));
+  assert_eq!(ctl.dispatch(|| unreachable!(), || unreachable!()), Err(3));
   assert_eq!(ctl.0.ops.take(), [Read(0xff84_200c), Sync, Write(0xff84_2010, 0x803), Sync]);
 }
 
@@ -243,7 +248,31 @@ fn gic_special_ids_are_not_completed_or_delivered() {
   let ctl = Gic(Bus::default());
   for id in 1020..=1023 {
     ctl.0.values.borrow_mut().insert(0xff84_200c, id);
-    assert_eq!(ctl.dispatch(|| unreachable!()), Ok(()));
+    assert_eq!(ctl.dispatch(|| unreachable!(), || unreachable!()), Ok(()));
     assert_eq!(ctl.0.ops.take(), [Read(0xff84_200c)]);
   }
+}
+
+#[test]
+fn bcm_timer_does_not_need_a_gpu_interrupt() {
+  let ctl = Bcm(Bus::default());
+  ctl.0.values.borrow_mut().insert(0x4000_0060, 2);
+  ctl.dispatch(|| unreachable!(), || ctl.0.ops.borrow_mut().push(Timer)).unwrap();
+  assert_eq!(ctl.0.ops.take(), [Read(0x4000_0060), Timer, Sync]);
+}
+
+#[test]
+fn bcm_dispatches_both_sources_in_one_entry() {
+  let ctl = Bcm(Bus::default());
+  ctl.0.values.borrow_mut().extend([(0x4000_0060, 0x102), (0x3f00_b208, 1 << 25)]);
+  ctl.dispatch(|| ctl.0.ops.borrow_mut().push(Uart), || ctl.0.ops.borrow_mut().push(Timer)).unwrap();
+  assert_eq!(ctl.0.ops.take(), [Read(0x4000_0060), Timer, Sync, Read(0x3f00_b208), Sync, Uart, Sync]);
+}
+
+#[test]
+fn gic_timer_ppi_is_serviced_before_eoi() {
+  let ctl = Gic(Bus::default());
+  ctl.0.values.borrow_mut().insert(0xff84_200c, 30);
+  ctl.dispatch(|| unreachable!(), || ctl.0.ops.borrow_mut().push(Timer)).unwrap();
+  assert_eq!(ctl.0.ops.take(), [Read(0xff84_200c), Timer, Sync, Write(0xff84_2010, 30), Sync]);
 }

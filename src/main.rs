@@ -23,7 +23,7 @@ mod memory;
 mod panic_wait;
 mod print;
 mod synchronization;
-mod time;
+pub mod time;
 
 /// Entered once on the boot core at EL1 with asynchronous exceptions masked.
 extern "C" fn kernel_init() -> ! {
@@ -45,7 +45,7 @@ extern "C" fn kernel_init() -> ! {
   bsp::memory::verify_boot_layout().expect("Invalid boot layout");
   let uart = console::console();
   uart.clear_rx();
-  bsp::driver::enable_uart_irq();
+  bsp::driver::enable_irqs();
   exception::asynchronous::Local.unmask();
   let elapsed = time::time_manager().uptime() - start;
 
@@ -61,6 +61,9 @@ extern "C" fn kernel_init() -> ! {
 
   #[cfg(feature = "exception_test")]
   exception::test_faults();
+
+  #[cfg(feature = "timer_test")]
+  time::test_timers();
 
   info!("HOS ready: UART echo");
   loop {

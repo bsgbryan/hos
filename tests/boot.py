@@ -28,7 +28,7 @@ def expect(pattern):
         if not chunk:
             raise RuntimeError(f"QEMU exited waiting for {pattern!r}: {pending!r}")
         pending += chunk
-        if mode == 'normal' and b'Kernel Panic!' in pending:
+        if mode != 'faults' and b'Kernel Panic!' in pending:
             raise RuntimeError(f"unexpected panic: {pending!r}")
 
 
@@ -75,6 +75,25 @@ with tempfile.TemporaryDirectory() as trace_dir, subprocess.Popen(
                 expect(b'^' + re.escape(sent.replace(b'\r', b'\n')))
             if pending or select.select([vm.stdout], [], [], 0.02)[0]:
                 raise RuntimeError('Unexpected extra serial output after echo')
+        elif mode == 'timers':
+            expect(b'Timer: ordered and tied deadlines delivered')
+            expect(b'Timer: cancelled and disarmed')
+            expect(b'Timer: send byte during sleep')
+            if vm.stdin is None:
+                raise RuntimeError('QEMU stdin pipe is unavailable')
+            time.sleep(0.02)
+            vm.stdin.write(b'T')
+            vm.stdin.flush()
+            timing = expect(rb'Timer: elapsed (\d+) ticks at (\d+) Hz')
+            ticks, hz = map(int, timing.groups())
+            # Use the guest counter: no early completion, with generous TCG latency tolerance.
+            if hz == 0 or not 150 * hz <= 1000 * ticks <= 1150 * hz:
+                raise RuntimeError(f'150 ms sleep returned after {ticks} ticks at {hz} Hz')
+            print(f'{machine}: 150 ms sleep measured {1000 * ticks / hz:.3f} ms on guest counter')
+            expect(b'HOS ready: UART echo\n')
+            vm.stdin.write(b'!')
+            vm.stdin.flush()
+            expect(b'^!')
         elif mode == 'faults':
             expect(b'Recovered from 8 GiB data abort')
             expect(b'Kernel Panic!')
@@ -96,11 +115,14 @@ with tempfile.TemporaryDirectory() as trace_dir, subprocess.Popen(
         except subprocess.TimeoutExpired:
             vm.kill()
             vm.wait(timeout=2)
-    if mode == 'normal':
+    if mode in ('normal', 'timers'):
         trace = (Path(trace_dir) / 'qemu.log').read_bytes()
         if not re.search(rb'\bwfi\b', trace):
             raise RuntimeError('No WFI in the executed instruction blocks')
         irqs = trace.count(b'[IRQ] on CPU 0')
-        if not len(messages) <= irqs <= 2 * sum(map(len, messages)):
+        # Four one-shot deadlines (including the intermediate alarm) and two UART IRQs.
+        if mode == 'timers' and irqs != 6:
+            raise RuntimeError(f'Expected six core 0 wakeups, got {irqs}')
+        if mode == 'normal' and not len(messages) <= irqs <= 2 * sum(map(len, messages)):
             raise RuntimeError(f'Expected repeated core 0 wakeups without an IRQ storm, got {irqs}')
     print(f'{machine} {mode}: passed (emulated init: {int(elapsed)} ns)')

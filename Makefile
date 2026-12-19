@@ -213,9 +213,9 @@ nm: $(KERNEL_ELF)
 ##------------------------------------------------------------------------------
 ## Testing targets
 ##------------------------------------------------------------------------------
-.PHONY: test test_unit test_diagnostics test_boot test_exceptions
+.PHONY: test test_unit test_diagnostics test_boot test_exceptions test_timers
 
-test: test_unit test_diagnostics test_boot test_exceptions
+test: test_unit test_diagnostics test_boot test_exceptions test_timers
 
 test_diagnostics:
 	@python3 tests/bsp_diagnostics.py -v
@@ -227,6 +227,13 @@ test_unit:
 
 test_boot: $(KERNEL_BIN)
 	@python3 tests/boot.py $(QEMU_BINARY) $(TEST_MACHINE) $(KERNEL_BIN) normal
+
+# Keep timed waits and the UART handshake out of normal boot.
+TIMER_DIR = target/timer-test/$(BSP)
+test_timers:
+	@RUSTFLAGS="$(RUSTFLAGS_PEDANTIC)" $(RUSTC_CMD) --target-dir $(TIMER_DIR) --features timer_test
+	@$(OBJCOPY_CMD) $(TIMER_DIR)/$(TARGET)/release/kernel $(TIMER_DIR)/kernel8.img
+	@python3 tests/boot.py $(QEMU_BINARY) $(TEST_MACHINE) $(TIMER_DIR)/kernel8.img timers
 
 # Never overwrite the deployable ELF or image with deliberate data aborts.
 FAULT_DIR = target/exception-test/$(BSP)

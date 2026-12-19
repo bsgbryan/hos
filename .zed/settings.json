@@ -1,0 +1,16 @@
+{
+  "lsp": {
+    "rust-analyzer": {
+      "initialization_options": {
+        "cargo": {
+          "target": "aarch64-unknown-none-softfloat",
+          "features": ["bsp_rpi3"],
+          "allTargets": false
+        },
+        "cfg": {
+          "setTest": false
+        }
+      }
+    }
+  }
+}

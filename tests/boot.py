@@ -11,15 +11,18 @@ import time
 
 def expect(pattern):
     global pending
+    stdout = vm.stdout
+    if stdout is None:
+        raise RuntimeError('QEMU stdout pipe is unavailable')
     while True:
         match = re.search(pattern, pending)
         if match:
             pending = pending[match.end():]
             return match
         remaining = deadline - time.monotonic()
-        if remaining <= 0 or not select.select([vm.stdout], [], [], remaining)[0]:
+        if remaining <= 0 or not select.select([stdout], [], [], remaining)[0]:
             raise TimeoutError(f"missing {pattern!r}; remaining output: {pending!r}")
-        chunk = os.read(vm.stdout.fileno(), 4096)
+        chunk = os.read(stdout.fileno(), 4096)
         if not chunk:
             raise RuntimeError(f"QEMU exited waiting for {pattern!r}: {pending!r}")
         pending += chunk
@@ -51,6 +54,8 @@ with subprocess.Popen([qemu, '-M', machine, '-display', 'none', '-serial', 'stdi
         if mode == 'normal':
             # Guest counter time, not a wall-clock performance benchmark.
             expect(rb'\[ +0\.[0-9]+\] HOS ready: UART echo\n')
+            if vm.stdin is None:
+                raise RuntimeError('QEMU stdin pipe is unavailable')
             for sent, echoed in [(b'HOS42', b'HOS42'), (b'\r', b'\n'), (b'!', b'!')]:
                 vm.stdin.write(sent)
                 vm.stdin.flush()

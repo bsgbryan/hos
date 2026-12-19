@@ -1,5 +1,12 @@
 use std::{env, fs, process};
 
+// Reject invalid board selections before compiling the board-dependent kernel modules.
+#[cfg(not(any(feature = "bsp_rpi3", feature = "bsp_rpi4")))]
+compile_error!("No BSP selected. Enable exactly one of `bsp_rpi3` or `bsp_rpi4`.");
+
+#[cfg(all(feature = "bsp_rpi3", feature = "bsp_rpi4"))]
+compile_error!("Conflicting BSPs. Enable only one of `bsp_rpi3` or `bsp_rpi4`.");
+
 fn main() {
     let ld_script_path = match env::var("LD_SCRIPT_PATH") {
         Ok(var) => var,

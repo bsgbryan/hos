@@ -213,9 +213,12 @@ nm: $(KERNEL_ELF)
 ##------------------------------------------------------------------------------
 ## Testing targets
 ##------------------------------------------------------------------------------
-.PHONY: test test_unit test_boot test_exceptions
+.PHONY: test test_unit test_diagnostics test_boot test_exceptions
 
-test: test_unit test_boot test_exceptions
+test: test_unit test_diagnostics test_boot test_exceptions
+
+test_diagnostics:
+	@python3 tests/bsp_diagnostics.py -v
 
 test_unit:
 	@mkdir -p target

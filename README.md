@@ -8,15 +8,27 @@ Head over to the [Wiki](https://github.com/bsgbryan/hos/wiki) for info and/or if
 
 HOS boots to a polling UART echo loop with interrupts masked. The Pi 3 and 4 images have been tested in QEMU, not yet on physical boards. `make qemu` starts the existing Docker-based Pi 3 session.
 
+## Editor and Cargo checks
+
+`.zed/settings.json` configures rust-analyzer for the bare-metal Pi 3 target, matching `make`'s default. For Pi 4 analysis, replace `bsp_rpi3` with `bsp_rpi4` there and restart the language server. Select exactly one board; `--all-features` enables incompatible BSPs. The kernel doesn't use the standard Rust test harness; use `make test_unit` for host tests.
+
+```sh
+cargo check --target aarch64-unknown-none-softfloat --features bsp_rpi3
+cargo check --target aarch64-unknown-none-softfloat --features bsp_rpi4
+```
+
 ## Boot validation
 
 Use nightly Rust with `aarch64-unknown-none-softfloat`, `llvm-tools-preview`, and `cargo-binutils` (`rust-objcopy`). The automated boot tests also require Python 3 and a native `qemu-system-aarch64` with the selected `raspi3b` or `raspi4b` machine.
 
 ```sh
 make test_unit         # Host Rust tests only
-make test BSP=rpi3     # Host tests, normal boot + serial I/O, exception image
+make test_diagnostics  # Cargo BSP selection checks, no QEMU required
+make test BSP=rpi3     # Host tests, BSP checks, normal boot + serial I/O, exception image
 make test BSP=rpi4     # Same checks for the Pi 4
 ```
+
+`make test_diagnostics` checks that each board compiles on its own and that selecting neither or both produces exactly the expected `build.rs` error, without cascading compiler errors.
 
 `make test_boot` waits for readiness and checks UART echo and carriage-return conversion. `make test_exceptions` builds a separate image under `target/exception-test/`, checks recovery from the 8 GiB probe, then verifies the fatal 9 GiB abort report. Normal images never skip faulting instructions. Each emulator session has a 10-second timeout.
 

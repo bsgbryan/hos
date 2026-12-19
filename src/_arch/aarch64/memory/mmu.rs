@@ -34,6 +34,21 @@ use crate::{
 
 struct MemoryManagementUnit;
 
+/// AT probes permissions without reading or writing the target (including MMIO).
+pub fn verify_translation(addr: usize, mapping: crate::common::BootMapping) -> Result<(), &'static str> {
+  let (read, write): (u64, u64);
+  // SAFETY: boot core at EL1, interrupts masked; PAR_EL1 is scratch here.
+  unsafe {
+    core::arch::asm!(
+      "at s1e1r, {addr}", "isb", "mrs {read}, par_el1",
+      "at s1e1w, {addr}", "isb", "mrs {write}, par_el1",
+      addr = in(reg) addr, read = out(reg) read, write = out(reg) write,
+      options(nostack, preserves_flags),
+    );
+  }
+  crate::common::check_translation(addr, mapping, read, write)
+}
+
 pub type Granule512MiB = TranslationGranule<{ 512 * 1024 * 1024 }>;
 pub type Granule64KiB  = TranslationGranule<{  64 * 1024        }>;
 
@@ -123,10 +138,12 @@ impl memory::mmu::interface::MMU for MemoryManagementUnit {
     self.set_up_mair();
 
     // Populate translation tables
-    unsafe { KERNEL_TABLES.populate_tt_entries() }.map_err(MMUEnableError::Other)?;
-    
-    // Set the Translation Table Base Register
-    TTBR0_EL1.set_baddr(unsafe { KERNEL_TABLES.phys_base_address() });
+    // SAFETY: only the boot core runs, before enabling translation. No further
+    // writes are permitted once the hardware can walk these tables.
+    let tables = unsafe { &mut *(&raw mut KERNEL_TABLES) };
+    unsafe { tables.populate_tt_entries() }.map_err(MMUEnableError::Other)?;
+    barrier::dsb(barrier::SY);
+    TTBR0_EL1.set_baddr(tables.phys_base_address());
 
     self.configure_translation_control();
 
@@ -145,6 +162,9 @@ impl memory::mmu::interface::MMU for MemoryManagementUnit {
     // Force the MMU init to complete before next instruction
     barrier::isb(barrier::SY);
 
+    if !SCTLR_EL1.matches_all(SCTLR_EL1::M::Enable + SCTLR_EL1::C::Cacheable + SCTLR_EL1::I::Cacheable) {
+      return Err(MMUEnableError::Other("MMU or caches not enabled"));
+    }
     Ok(())
   }
 

@@ -26,7 +26,7 @@ use crate::{
   cpu,
   driver,
   synchronization::{
-    NullLock,
+    BootLock,
     self,
   },
 };
@@ -163,10 +163,8 @@ struct PL011UartInner {
 }
 
 pub struct PL011Uart {
-  inner: NullLock<PL011UartInner>,
+  inner: BootLock<PL011UartInner>,
 }
-
-unsafe impl Sync for PL011Uart {}
 
 impl PL011UartInner {
   /// Create an instance
@@ -292,7 +290,7 @@ impl PL011Uart {
   /// - The caller must provide a valid MMIO start address
   pub const unsafe fn new(mmio_start_addr: usize) -> Self {
     Self {
-      inner: NullLock::new(PL011UartInner::new(mmio_start_addr)),
+      inner: BootLock::new(PL011UartInner::new(mmio_start_addr)),
     }
   }
 }

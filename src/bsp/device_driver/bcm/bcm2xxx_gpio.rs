@@ -4,6 +4,7 @@
 
 //! GPIO driver
 
+#[cfg(feature = "bsp_rpi3")]
 use core::time::Duration;
 
 use tock_registers::{
@@ -20,10 +21,9 @@ use crate::{
   bsp::device_driver::common::MMIODerefWrapper,
   driver,
   synchronization::{
-    NullLock,
+    BootLock,
     self,
   },
-  time,
 };
 
 register_bitfields! {
@@ -113,10 +113,8 @@ struct GPIOInner {
 
 /// Representation of the GPIO hardware
 pub struct GPIO {
-  inner: NullLock<GPIOInner>,
+  inner: BootLock<GPIOInner>,
 }
-
-unsafe impl Sync for GPIO {}
 
 impl GPIOInner {
   /// Create an instance
@@ -136,14 +134,14 @@ impl GPIOInner {
     const DELAY: Duration = Duration::from_micros(1);
 
     self.registers.GPPUD.write(GPPUD::PUD::Off);
-    time::time_manager().spin_for(DELAY);
+    crate::time::time_manager().spin_for(DELAY);
 
     self.registers.GPPUDCLK0.write(
       GPPUDCLK0::PUDCLK15::AssertClock
       +
       GPPUDCLK0::PUDCLK14::AssertClock
     );
-    time::time_manager().spin_for(DELAY);
+    crate::time::time_manager().spin_for(DELAY);
 
     self.registers.GPPUD.write(GPPUD::PUD::Off);
     self.registers.GPPUDCLK0.set(0);
@@ -188,7 +186,7 @@ impl GPIO {
   /// - The caller must provide a valid MMIO start address
   pub const unsafe fn new(mmio_start_addr: usize) -> Self {
     Self {
-      inner: NullLock::new(unsafe { GPIOInner::new(mmio_start_addr) }),
+      inner: BootLock::new(unsafe { GPIOInner::new(mmio_start_addr) }),
     }
   }
 

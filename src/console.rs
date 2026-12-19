@@ -7,7 +7,7 @@
 mod null_console;
 
 use crate::synchronization::{
-  NullLock,
+  BootLock,
   self,
 };
 
@@ -51,7 +51,7 @@ pub mod interface {
   pub trait All: Write + Read + Statistics {}
 }
 
-static CUR_CONSOLE: NullLock<&'static (dyn interface::All + Sync)> = NullLock::new(&null_console::NULL_CONSOLE);
+static CUR_CONSOLE: BootLock<&'static (dyn interface::All + Sync)> = BootLock::new(&null_console::NULL_CONSOLE);
 
 use synchronization::interface::Mutex;
 

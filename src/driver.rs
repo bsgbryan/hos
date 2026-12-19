@@ -8,7 +8,7 @@ use crate::{
   info,
   synchronization::{
     interface::Mutex,
-    NullLock,
+    BootLock,
   },
 };
 
@@ -44,10 +44,8 @@ pub struct DeviceDriverDescriptor {
 
 /// Managed all device drivers
 pub struct DriverManager {
-  inner: NullLock<DriverManagerInner>,
+  inner: BootLock<DriverManagerInner>,
 }
-
-unsafe impl Sync for DriverManager {}
 
 static DRIVER_MANAGER: DriverManager = DriverManager::new();
 
@@ -83,7 +81,7 @@ impl DriverManager {
   /// Create an instance
   pub const fn new() -> Self {
     Self {
-      inner: NullLock::new(DriverManagerInner::new()),
+      inner: BootLock::new(DriverManagerInner::new()),
     }
   }
 
@@ -94,7 +92,7 @@ impl DriverManager {
     })
   }
 
-  fn for_each_descriptor<'a>(&'a self, f: impl FnMut(&'a DeviceDriverDescriptor)) {
+  fn for_each_descriptor(&self, f: impl FnMut(&DeviceDriverDescriptor)) {
     self.inner.lock(|i| {
       i.
         descriptors.

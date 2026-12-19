@@ -23,3 +23,6 @@ pub enum PrivilegeLevel {
   Hypervisor,
   Unknown,
 }
+
+#[cfg(feature = "exception_test")]
+pub use arch_exception::test_faults;

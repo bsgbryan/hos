@@ -66,13 +66,9 @@ _start:
 	// This ensures that any code in EL2 that needs the stack will work
 	ADR_REL x0, __boot_core_stack_end_exclusive
 	mov sp, x0
-	// Read the CPU's timer counter frequency and store it in ARCH_TIMER_COUNTER_FREQUENCY
-	// Abort if the frequency read back is 0
-	ADR_REL x1, ARCH_TIMER_COUNTER_FREQUENCY // Provided by aarch64/time.rs
+	// Reject a missing architectural counter before Rust uses it as a divisor.
 	mrs x2, CNTFRQ_EL0
-	cmp x2, xzr
-	b.eq .L_parking_loop
-	str w2, [x1]
+	cbz w2, .L_parking_loop
 	// Jump to Rust code
 	// x0 holds the function argument provided to `_start_rust`
 	b _start_rust

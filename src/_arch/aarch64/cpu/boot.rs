@@ -46,7 +46,7 @@ pub unsafe extern "C" fn _start_rust(phys_boot_core_stack_end_exclusive_addr: u6
 /// 
 /// # Safety
 /// 
-/// - The `bss` section is not initialized yet; the code must not use or reference it in any way
+/// - The boot core has zeroed `.bss` and installed its stack; all other cores are parked
 /// - The hardware state of EL1 must be prepared in a sound way
 #[inline(always)]
 unsafe fn prepare_el2_to_el1_transition(phys_boot_core_stack_end_exclusive_addr: u64) {

@@ -70,6 +70,7 @@ impl Display for SpsrEL1 {
 }
 
 /// Wrapper struct for memory copies of registers
+#[repr(transparent)]
 struct EsrEL1(InMemoryRegister<u64, ESR_EL1::Register>);
 
 impl EsrEL1 {
@@ -149,6 +150,7 @@ impl ExceptionContext {
 impl Display for ExceptionContext {
   fn fmt(&self, f: &mut Formatter<'_>) -> Result {
     writeln!(f, "{}", self.esr_el1)?;
+    writeln!(f, "ELR_EL1: {:#018x}", self.elr_el1)?;
 
     if self.fault_address_valid() {
       writeln!(f, "FAR_EL1 {:#018x}", FAR_EL1.get() as usize)?;
@@ -192,17 +194,14 @@ extern "C" fn current_el0_serror(_e: &mut ExceptionContext) {
 
 #[unsafe(no_mangle)]
 extern "C" fn current_elx_synchronous(e: &mut ExceptionContext) {
-  if e.fault_address_valid() {
-    let far_el1 = FAR_EL1.get();
-
-    // This catches the demo case for this tutorial
-    // If the fault address happens to be 8GiB,
-    // advance the exception link register by one instruction so that execution can continue
-    if far_el1 == 8 * 1024 * 1024 * 1024 {
-      e.elr_el1 += 4;
-
-      return;
-    }
+  #[cfg(feature = "exception_test")]
+  if e.elr_el1 == __test_read as *const () as u64
+    && matches!(e.exception_class(), Some(ESR_EL1::EC::Value::DataAbortCurrentEL))
+    && FAR_EL1.get() == 8 << 30
+  {
+    e.elr_el1 += 4;
+    e.gpr[0] = 0; // Return a sentinel instead of the original address.
+    return;
   }
 
   default_exception_handler(e);
@@ -276,4 +275,22 @@ pub fn handling_init() {
 
   // Force VBAR update to complete before next instruction
   barrier::isb(barrier::SY);
+}
+
+// Faulting loads belong in assembly, not Rust pointer dereferences. Only the
+// first probe at this precise instruction may resume in the test image.
+#[cfg(feature = "exception_test")]
+global_asm!(".pushsection .text.test_read, \"ax\"", "__test_read:", "ldr xzr, [x0]", "ret", ".popsection");
+
+#[cfg(feature = "exception_test")]
+unsafe extern "C" {
+  fn __test_read(address: u64) -> u64;
+}
+
+#[cfg(feature = "exception_test")]
+pub fn test_faults() {
+  assert_eq!(unsafe { __test_read(8 << 30) }, 0, "Expected recovery via exception vector");
+  crate::info!("Recovered from 8 GiB data abort");
+  unsafe { __test_read(9 << 30) };
+  panic!("Expected fatal data abort");
 }

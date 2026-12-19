@@ -1,3 +1,3 @@
 # frozen_string_literal: true
 
-EXPECTED_STRING = 'lr : 0x'
+EXPECTED_PRINT = 'HOS ready: UART echo'

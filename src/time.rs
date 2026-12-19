@@ -34,6 +34,7 @@ impl TimeManager {
   }
 
   /// Spin for a given duration
+  #[cfg(feature = "bsp_rpi3")]
   pub fn spin_for(&self, duration: Duration) {
     arch_time::spin_for(duration);
   }

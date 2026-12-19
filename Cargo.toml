@@ -9,6 +9,7 @@ lto = true
 
 [features]
 default = []
+exception_test = []
 bsp_rpi3 = ["tock-registers"]
 bsp_rpi4 = ["tock-registers"]
 

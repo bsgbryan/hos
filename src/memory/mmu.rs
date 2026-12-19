@@ -22,7 +22,7 @@ use core::{
 
 use crate::common;
 
-pub use arch_mmu::mmu;
+pub use arch_mmu::{mmu, verify_translation};
 
 /// MMU enable errors variants
 #[derive(Debug)]

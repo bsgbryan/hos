@@ -36,6 +36,9 @@ use core::cell::UnsafeCell;
 
 // Symbols for the linker script
 unsafe extern "Rust" {
+  static __boot_core_stack_start: u8;
+  static __boot_core_stack_end_exclusive: u8;
+  static __bss_start: u8;
   static __code_start:         UnsafeCell<()>;
   static __code_end_exclusive: UnsafeCell<()>;
 }
@@ -95,3 +98,22 @@ fn code_start() -> usize { unsafe { __code_start.get() as usize } }
 /// Value is provided by the linker script and must be trusted as-is
 #[inline(always)]
 fn code_end_exclusive() -> usize { unsafe { __code_end_exclusive.get() as usize } }
+
+/// Check the live stack and representative EL1 translations, not just the layout description.
+pub fn verify_boot_layout() -> Result<(), &'static str> {
+  let bottom = &raw const __boot_core_stack_start as usize;
+  let top = &raw const __boot_core_stack_end_exclusive as usize;
+  let sp: usize;
+  unsafe { core::arch::asm!("mov {}, sp", out(reg) sp, options(nomem, nostack, preserves_flags)) };
+  crate::common::check_stack(bottom, top, sp, code_start())?;
+
+  use crate::common::BootMapping::*;
+  for (addr, mapping) in [
+    (bottom, Ram), (top - 1, Ram), (code_start(), Code),
+    (code_end_exclusive() - 1, Code), (&raw const __bss_start as usize, Ram),
+    (map::mmio::GPIO_START, Device), (map::mmio::PL011_UART_START, Device),
+  ] {
+    crate::memory::mmu::verify_translation(addr, mapping)?;
+  }
+  Ok(())
+}

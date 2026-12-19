@@ -29,15 +29,18 @@ PHDRS {
 }
 
 SECTIONS {
-    /* Set the link address to 32MiB */
+    /* The boot stack grows down from the firmware load address. */
     . = __rpi_phys_dram_start_addr;
 
     .boot_core_stack(NOLOAD): {
-        . += __rpi_phys_binary_load_addr;
+        __boot_core_stack_start = .;
+        . = __rpi_phys_binary_load_addr;
         __boot_core_stack_end_exclusive = .;
     } :segment_boot_core_stack
 
     ASSERT((. & PAGE_MASK) == 0, "End of boot core stack is not page aligned")
+    ASSERT(SIZEOF(.boot_core_stack) >= PAGE_SIZE, "Boot stack too small")
+    ASSERT((__bss_start & 15) == 0 && (__bss_end_exclusive & 15) == 0, "BSS requires 16-byte alignment")
 
     __code_start = .;
     .text : {

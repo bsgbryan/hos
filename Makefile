@@ -30,6 +30,7 @@ ifeq ($(BSP),rpi3)
     KERNEL_BIN        = kernel8.img
     QEMU_BINARY       = qemu-system-aarch64
     QEMU_MACHINE_TYPE = raspi3
+    TEST_MACHINE      = raspi3b
     QEMU_RELEASE_ARGS = -serial stdio -display none
     OBJDUMP_BINARY    = aarch64-none-elf-objdump
     NM_BINARY         = aarch64-none-elf-nm
@@ -43,6 +44,7 @@ else ifeq ($(BSP),rpi4)
     KERNEL_BIN        = kernel8.img
     QEMU_BINARY       = qemu-system-aarch64
     QEMU_MACHINE_TYPE =
+    TEST_MACHINE      = raspi4b
     QEMU_RELEASE_ARGS = -serial stdio -display none
     OBJDUMP_BINARY    = aarch64-none-elf-objdump
     NM_BINARY         = aarch64-none-elf-nm
@@ -59,14 +61,9 @@ export LD_SCRIPT_PATH
 ##--------------------------------------------------------------------------------------------------
 ## Targets and Prerequisites
 ##--------------------------------------------------------------------------------------------------
-KERNEL_MANIFEST      = Cargo.toml
 KERNEL_LINKER_SCRIPT = kernel.ld
-LAST_BUILD_CONFIG    = target/$(BSP).build_config
 
 KERNEL_ELF      = target/$(TARGET)/release/kernel
-# This parses cargo's dep-info file.
-# https://doc.rust-lang.org/cargo/guide/build-cache.html#dep-info-files
-KERNEL_ELF_DEPS = $(filter-out %: ,$(file < $(KERNEL_ELF).d)) $(KERNEL_MANIFEST) $(LAST_BUILD_CONFIG)
 
 ##--------------------------------------------------------------------------------------------------
 ## Command building blocks
@@ -92,7 +89,6 @@ OBJCOPY_CMD = rust-objcopy \
     -O binary
 
 EXEC_QEMU          = $(QEMU_BINARY) -M $(QEMU_MACHINE_TYPE)
-EXEC_TEST_DISPATCH = ruby ./tests/dispatch.rb
 EXEC_MINIPUSH      = ruby ./tools/serial/minipush.rb
 
 ##------------------------------------------------------------------------------
@@ -108,7 +104,6 @@ DOCKER_ARG_NET        = --network host
 # DOCKER_IMAGE defined in include file (see top of this file).
 DOCKER_QEMU  = $(DOCKER_CMD_INTERACT) $(DOCKER_IMAGE)
 DOCKER_TOOLS = $(DOCKER_CMD) $(DOCKER_IMAGE)
-DOCKER_TEST  = $(DOCKER_CMD) $(DOCKER_ARG_DIR_COMMON) $(DOCKER_IMAGE)
 DOCKER_GDB 	 = $(DOCKER_CMD_INTERACT) $(DOCKER_ARG_NET) $(DOCKER_IMAGE)
 
 # Dockerize commands, which require USB device passthrough - only on Linux
@@ -129,24 +124,21 @@ endif
 all: $(KERNEL_BIN)
 
 ##------------------------------------------------------------------------------
-## Save the configuration as a file, so make understands if it changed.
+## Let Cargo track sources, linker script, features and flags. GNU Make 3.81
+## (macOS) does not support reading Cargo dep-info via the file function.
 ##------------------------------------------------------------------------------
-$(LAST_BUILD_CONFIG):
-	@rm -f target/*.build_config
-	@mkdir -p target
-	@touch $(LAST_BUILD_CONFIG)
+.PHONY: force_kernel_check
+force_kernel_check:
 
-##------------------------------------------------------------------------------
-## Compile the kernel ELF
-##------------------------------------------------------------------------------
-$(KERNEL_ELF): $(KERNEL_ELF_DEPS)
+$(KERNEL_ELF): force_kernel_check
 	$(call color_header, "Compiling kernel ELF - $(BSP)")
 	@RUSTFLAGS="$(RUSTFLAGS_PEDANTIC)" $(RUSTC_CMD)
 
 ##------------------------------------------------------------------------------
 ## Generate the stripped kernel binary
 ##------------------------------------------------------------------------------
-$(KERNEL_BIN): $(KERNEL_ELF)
+# Switching BSPs can restore a cached ELF older than the other board's image.
+$(KERNEL_BIN): $(KERNEL_ELF) force_kernel_check
 	$(call color_header, "Generating stripped binary")
 	@$(OBJCOPY_CMD) $(KERNEL_ELF) $(KERNEL_BIN)
 	$(call color_progress_prefix, "Name")
@@ -221,21 +213,24 @@ nm: $(KERNEL_ELF)
 ##------------------------------------------------------------------------------
 ## Testing targets
 ##------------------------------------------------------------------------------
-.PHONY: test test_boot
+.PHONY: test test_unit test_boot test_exceptions
 
-ifeq ($(QEMU_MACHINE_TYPE),) # QEMU is not supported for the board
-test_boot test:
-	$(call color_header, "$(QEMU_MISSING_STRING)")
-else # QEMU is supported
+test: test_unit test_boot test_exceptions
 
-##------------------------------------------------------------------------------
-## Run boot test
-##------------------------------------------------------------------------------
+test_unit:
+	@mkdir -p target
+	@rustc --edition=2024 -D warnings --test tests/unit.rs -o target/unit-tests
+	@target/unit-tests
+
 test_boot: $(KERNEL_BIN)
-	$(call color_header, "Boot test - $(BSP)")
-	@$(DOCKER_TEST) $(EXEC_TEST_MINIPUSH) $(EXEC_QEMU) $(QEMU_RELEASE_ARGS) -kernel $(KERNEL_BIN)
-test: test_boot
-endif
+	@python3 tests/boot.py $(QEMU_BINARY) $(TEST_MACHINE) $(KERNEL_BIN) normal
+
+# Never overwrite the deployable ELF or image with deliberate data aborts.
+FAULT_DIR = target/exception-test/$(BSP)
+test_exceptions:
+	@RUSTFLAGS="$(RUSTFLAGS_PEDANTIC)" $(RUSTC_CMD) --target-dir $(FAULT_DIR) --features exception_test
+	@$(OBJCOPY_CMD) $(FAULT_DIR)/$(TARGET)/release/kernel $(FAULT_DIR)/kernel8.img
+	@python3 tests/boot.py $(QEMU_BINARY) $(TEST_MACHINE) $(FAULT_DIR)/kernel8.img faults
 
 ##------------------------------------------------------------------------------
 ## Debugging targets

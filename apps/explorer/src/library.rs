@@ -347,6 +347,7 @@ fn village_band(c: &mut Canvas, village: crate::explorer::Village, phase: usize)
         text(c, 56, 194, b"R REFRESH    Q VILLAGE", PAPER);
       } else {
         text(c, 95, 6, b"HOS VILLAGE", GOLD);
+        text(c, 192, 6, b"0 ACTIONS", JADE);
         text(c, 8, 194, b"WASD WALK  C SETTINGS  E ENTER  Q RETURN", PAPER);
         for y in [86, 170] { c.rect(57, y, 142, 12, road); }
       }
@@ -364,6 +365,7 @@ fn village_band(c: &mut Canvas, village: crate::explorer::Village, phase: usize)
     }
     _ if settings => {
       text(c, 28, 124, b"X CLEAR BOOKMARKS", ROSE);
+      text(c, 28, 142, if village.swapped { b"Z SWAP    3 OK    1 BACK" } else { b"Z SWAP    1 OK    3 BACK" }, JADE);
       if !village.available { text(c, 104, 160, b"RAM ONLY", GOLD); }
     }
     _ if stats => {
@@ -411,6 +413,78 @@ fn village_band(c: &mut Canvas, village: crate::explorer::Village, phase: usize)
   }
 }
 
+#[cfg(any(feature = "desktop", test))]
+fn panel_band(c: &mut Canvas, v: &View, panel: &crate::explorer::Panel, phase: usize) {
+  match phase {
+    0 => {
+      c.rect(0, 0, 256, 16, NIGHT);
+      text(c, 8, 4, panel.title.as_bytes(), GOLD);
+    }
+    1 => {
+      c.rect(0, 16, 256, 16, PANEL);
+      if matches!(v.prompt, Prompt::Name(_)) {
+        let end = v.name.iter().position(|&b| b == 0).unwrap_or(v.name.len());
+        text(c, 8, 20, b"Name:", JADE);
+        text(c, 44, 20, &v.name[..end], WHITE);
+        c.rect(44 + 6 * end as i32, 29, 5, 1, JADE);
+      } else if v.prompt.editing() {
+        // At page capacity the insertion point follows the last glyph.
+        let lines = &v.page.lines;
+        let width = lines[0].len();
+        let row = (v.cursor / width).min(lines.len() - 1);
+        let col = (v.cursor - row * width).min(width);
+        text(c, 8, 20, &lines[row], WHITE);
+        c.rect(8 + 6 * col as i32, 29, 5, 1, JADE);
+      } else if !panel.keyboard {
+        text(c, 8, 20, b"Choose an action", PAPER);
+      }
+    }
+    2..=13 if panel.keyboard => {
+      // Two independent half-rows per keyboard row, five keys per turn.
+      let half = phase - 2;
+      let left = (half % 2) as i32 * 128;
+      let y = 32 + (half / 2) as i32 * 24;
+      c.rect(left, y, 128, 24, NIGHT);
+      for i in half * 5..half * 5 + 5 {
+        let x = 9 + (i % 10) as i32 * 24;
+        let focus = panel.cursor == i;
+        c.rect(x, y + 2, 22, 20, if focus { GOLD } else { PANEL });
+        let label = panel.label(i).as_bytes();
+        text(c, x + 11 - 3 * label.len() as i32, y + 8, label, if focus { NIGHT } else { WHITE });
+      }
+    }
+    2..=13 => {
+      let i = phase - 2;
+      let y = 32 + i as i32 * 12;
+      c.rect(0, y, 256, 12, NIGHT);
+      if i < panel.len {
+        let focus = panel.cursor == i;
+        if focus { c.rect(8, y, 240, 12, GOLD); }
+        text(c, 14, y + 2, panel.label(i).as_bytes(), if focus { NIGHT } else { WHITE });
+      }
+    }
+    14 => c.rect(0, 176, 256, 2, BRASS),
+    15 => {
+      c.rect(0, 178, 256, 10, NIGHT);
+      if let Some(msg) = v.notice { text(c, 8, 179, msg.as_bytes(), ROSE); }
+    }
+    16 => {
+      c.rect(0, 188, 256, 10, PANEL);
+      text(c, 8, 189, if panel.keyboard { b"8246 Move" } else { b"8/2 Move" }, JADE);
+    }
+    _ => {
+      let hints: &[u8] = match (panel.keyboard, panel.swapped) {
+        (false, false) => b"1 OK  3 Back  0 Close",
+        (false, true) => b"3 OK  1 Back  0 Close",
+        (true, false) => b"1 Pick  3 Erase  5 Done  0 Hide",
+        (true, true) => b"3 Pick  1 Erase  5 Done  0 Hide",
+      };
+      c.rect(0, 198, 256, 10, PANEL);
+      text(c, 8, 199, hints, WHITE);
+    }
+  }
+}
+
 pub(crate) struct Renderer {
   canvas: Canvas,
   #[cfg(any(feature = "desktop", test))]
@@ -447,7 +521,9 @@ impl Renderer {
   pub(crate) fn submit(&mut self, view: &View) -> bool {
     if view.len > view.entries.len() || view.selected >= view.len.max(1) { return false; }
     #[cfg(any(feature = "desktop", test))]
-    if view.village.is_some_and(|v| v.door > 4) { return false; }
+    if view.village.is_some_and(|v| v.door > 4) || view.panel.is_some_and(|p| !p.valid()) {
+      return false;
+    }
     #[cfg(any(feature = "desktop", test))]
     if self.game.take().is_some() {
       // The game may have overwritten any part of the shared canvas.
@@ -465,7 +541,27 @@ impl Renderer {
     let old = &self.current;
     let new = &self.latest;
     #[cfg(any(feature = "desktop", test))]
-    if self.initialized && let (Some(from), Some(to)) = (old.village, new.village)
+    if self.initialized && let (Some(from), Some(to)) = (old.panel, new.panel)
+      && from.cursor != to.cursor && from.same_layout(to)
+      && old.name == new.name && old.prompt == new.prompt && old.notice == new.notice
+      && old.cursor == new.cursor && old.page == new.page {
+      // Moving focus changes two key caps or two menu rows, not the preview.
+      for i in [from.cursor, to.cursor] {
+        if to.keyboard {
+          let y = 34 + i / 10 * 24;
+          let mask = 7 << (1 + i % 10 * 3);
+          for row in &mut self.dirty[y..y + 20] { *row |= mask; }
+        } else {
+          let y = 32 + i * 12;
+          self.dirty[y..y + 12].fill(0x7fff_fffe);
+        }
+      }
+      self.start_frame();
+      return;
+    } else if old.panel.is_some() || new.panel.is_some() {
+      // Panels replace the whole scene, even when the village hasn't moved.
+      self.initialized = false;
+    } else if self.initialized && let (Some(from), Some(to)) = (old.village, new.village)
       && from.place == crate::explorer::Place::Home && from.place == to.place
       && from.door < 4 && to.door < 4 && from.bright == to.bright {
       // Only the sign, door outline and player can differ. Skip the lawn.
@@ -514,12 +610,16 @@ impl Renderer {
         self.dirty[184..].fill(u32::MAX);
       }
     }
-    self.current = *new;
+    self.start_frame();
+  }
+
+  fn start_frame(&mut self) {
+    self.current = self.latest;
     self.initialized = true;
     self.pending = false;
     self.phase = 0;
     #[cfg(any(feature = "desktop", test))]
-    if new.village.is_some() && self.dirty[0] == 0 { self.phase = 14; }
+    if self.current.village.is_some() && self.current.panel.is_none() && self.dirty[0] == 0 { self.phase = 14; }
     self.scan = 0;
   }
 
@@ -530,6 +630,19 @@ impl Renderer {
     let c = &mut self.canvas;
     let phase = self.phase;
     self.phase += 1;
+    #[cfg(any(feature = "desktop", test))]
+    if let Some(panel) = &v.panel {
+      if self.dirty[0] == 0 {
+        if !(2..=13).contains(&phase) { return false; }
+        let row = phase - 2;
+        if panel.keyboard {
+          let half = 0xffff << (row % 2 * 16);
+          if self.dirty[34 + row / 2 * 24] & half == 0 { return false; }
+        } else if self.dirty[32 + row * 12] == 0 { return false; }
+      }
+      panel_band(c, v, panel, phase);
+      return true;
+    }
     #[cfg(any(feature = "desktop", test))]
     if let Some(village) = v.village {
       village_band(c, village, phase);
@@ -676,6 +789,156 @@ mod tests {
             "glyph {ch} at {i}, {dx}:{dy}");
         }
       }
+    }
+  }
+
+  #[test]
+  fn controller_focus_moves_transfer_only_changed_caps_or_rows() {
+    use crate::explorer::{Panel, Village};
+    let mut r = Renderer::new();
+    let mut v = View::new();
+    let mut frame = vec![0; FRAME];
+    for mut p in [Panel::keyboard(false), Panel::menu(Village::START, &v)] {
+      if p.keyboard { v.mode = Mode::Reader; v.prompt = Prompt::Edit; }
+      else { v = View::new(); }
+      for i in 0..p.len {
+        p.cursor = i;
+        v.panel = Some(p);
+        assert!(r.submit(&v));
+        let (_, writes) = drain(&mut r, |x, y, c| frame[y * 768 + x] = c);
+        assert_eq!(writes, if i == 0 { FRAME } else if p.keyboard { 8640 } else { 51840 });
+        if i % 5 == 0 || i == p.len - 1 {
+          let mut fresh = Renderer::new();
+          assert!(fresh.submit(&v));
+          drain(&mut fresh, |x, y, c| assert_eq!(frame[y * 768 + x], c));
+        }
+      }
+      p.cursor = p.len;
+      v.panel = Some(p);
+      assert!(!r.submit(&v));
+      p.cursor = 0;
+      for invalid in [0, 13, usize::MAX] {
+        p.len = invalid;
+        v.panel = Some(p);
+        assert!(!r.submit(&v));
+      }
+      assert!(!r.step(|_, _, _| panic!("rejected panel woke renderer")));
+    }
+  }
+
+  #[test]
+  fn menu_replaces_village_and_restores_it_without_a_door_change() {
+    use crate::explorer::{Panel, Village};
+    let mut r = Renderer::new();
+    let mut v = View::new();
+    v.village = Some(Village::START);
+    render(&mut r, &v);
+    let mut menu = Panel::menu(Village::START, &v);
+    v.panel = Some(menu);
+    assert_eq!(render(&mut r, &v), (226, FRAME));
+    check_text(&r.canvas, 8, 4, b"Village", GOLD);
+    check_text(&r.canvas, 14, 34, b"Enter Library", NIGHT);
+    assert_eq!(r.canvas.get(8, 32), GOLD);
+    check_text(&r.canvas, 8, 189, b"8/2 Move", JADE);
+    check_text(&r.canvas, 8, 199, b"1 OK  3 Back  0 Close", WHITE);
+    menu.swapped = true;
+    menu.cursor = menu.len - 1;
+    v.panel = Some(menu);
+    assert_eq!(render(&mut r, &v), (226, FRAME));
+    check_text(&r.canvas, 8, 199, b"3 OK  1 Back  0 Close", WHITE);
+    for i in 0..12 {
+      let y = 32 + i * 12;
+      let focus = i == menu.cursor;
+      assert_eq!(r.canvas.get(8, y), if focus { GOLD } else { NIGHT });
+      if i < menu.len {
+        check_text(&r.canvas, 14, y + 2, menu.label(i).as_bytes(), if focus { NIGHT } else { WHITE });
+      }
+    }
+    v.panel = None;
+    assert_eq!(render(&mut r, &v), (226, FRAME));
+    check_text(&r.canvas, 95, 6, b"HOS VILLAGE", GOLD);
+  }
+
+  #[test]
+  fn keyboard_grid_name_errors_and_end_of_draft_are_bounded() {
+    use crate::explorer::Panel;
+    let mut r = Renderer::new();
+    let mut v = room();
+    v.prompt = Prompt::Name(crate::fs::Change::Create(Kind::File));
+    v.name = *b"01234567890123456789";
+    v.notice = Some("Invalid name");
+    v.panel = Some(Panel::keyboard(false));
+    assert_eq!(render(&mut r, &v), (226, FRAME));
+    check_text(&r.canvas, 8, 4, b"Keyboard", GOLD);
+    check_text(&r.canvas, 44, 20, &v.name, WHITE);
+    assert_eq!(r.canvas.get(164, 29), JADE);
+    check_text(&r.canvas, 17, 40, b"a", NIGHT);
+    check_text(&r.canvas, 8, 179, b"Invalid name", ROSE);
+    check_text(&r.canvas, 8, 189, b"8246 Move", JADE);
+    check_text(&r.canvas, 8, 199, b"1 Pick  3 Erase  5 Done  0 Hide", WHITE);
+
+    let mut keys = Panel::keyboard(true);
+    keys.cursor = 59;
+    keys.upper = true;
+    v.panel = Some(keys);
+    v.notice = None;
+    v.mode = Mode::Reader;
+    v.prompt = Prompt::Edit;
+    v.page.lines[15][36..].copy_from_slice(b"tail");
+    for cursor in [639, 640, usize::MAX] {
+      v.cursor = cursor;
+      assert_eq!(render(&mut r, &v), (226, FRAME));
+      check_text(&r.canvas, 224, 20, b"tail", WHITE);
+      assert_eq!(r.canvas.get(if cursor == 639 { 242 } else { 248 }, 29), JADE);
+    }
+    for i in 0..60 {
+      let x = 9 + i % 10 * 24;
+      let y = 32 + i / 10 * 24;
+      let label = keys.label(i).as_bytes();
+      assert!(label.len() <= 3);
+      assert_eq!(r.canvas.get(x, y + 2), if i == 59 { GOLD } else { PANEL });
+      check_text(&r.canvas, x + 11 - 3 * label.len(), y + 8, label, if i == 59 { NIGHT } else { WHITE });
+    }
+    for y in 178..188 {
+      assert!((0..256).all(|x| r.canvas.get(x, y) == NIGHT));
+    }
+    check_text(&r.canvas, 8, 199, b"3 Pick  1 Erase  5 Done  0 Hide", WHITE);
+    v.panel = None;
+    assert_eq!(render(&mut r, &v), (226, FRAME));
+    check_text(&r.canvas, 224, 175, b"tail", NIGHT);
+  }
+
+  #[test]
+  fn stress_panels_and_game_repaint_the_shared_canvas_after_interruptions() {
+    use crate::{adventure::State, explorer::{Panel, Village}};
+    let mut r = Renderer::new();
+    let mut v = room();
+    let menu = Panel::menu(Village::START, &v);
+    for turns in [1, 18, 120, 234] {
+      v.panel = Some(menu);
+      assert!(r.submit(&v));
+      for _ in 0..turns.min(226) {
+        let mut writes = 0;
+        r.step(|_, _, _| writes += 1);
+        assert!(writes <= 2304);
+      }
+      assert!(r.submit_game(State::INITIAL, false));
+      let mut total = 0;
+      for _ in 0..turns {
+        let mut writes = 0;
+        let more = r.step(|_, _, _| writes += 1);
+        assert!(writes <= 2304);
+        total += writes;
+        if !more { break; }
+      }
+      if turns == 234 { assert_eq!(total, FRAME); }
+      v.panel = Some(Panel::keyboard(false));
+      assert_eq!(render(&mut r, &v), (226, FRAME));
+      check_text(&r.canvas, 8, 4, b"Keyboard", GOLD);
+      assert!(!r.submit(&v));
+      assert!(!r.step(|_, _, _| panic!("idle panel write")));
+      v.panel = None;
+      assert_eq!(render(&mut r, &v).1, FRAME);
     }
   }
 

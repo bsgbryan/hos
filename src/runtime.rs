@@ -184,6 +184,7 @@ pub fn run(uart: &'static dyn All) -> ! {
     crate::info!("Simulation: g play, p pause, r reset, wasd move, ? status");
     #[cfg(feature = "desktop")]
     {
+      crate::info!("Pad: 8246 move, 1 confirm, 3 back, 5 secondary, 0 actions, Ctrl-G keyboard");
       crate::info!("Village: wasd walk, c settings door, e enter, q home, r refresh counters");
       crate::info!("Arcade: g play, p pause, r reset, wasd move, e interact, k save, l load");
     }

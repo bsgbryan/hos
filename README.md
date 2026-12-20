@@ -34,6 +34,24 @@ Try `de`, type `fNote` then Enter, and press `eei` to write. After Ctrl-S, `qae`
 
 The applications are linked into one kernel, not isolated processes. One console task routes input and waits for pending storage operations and unmounts before handing off the disk. The renderer shares one 256×208 canvas and writes at most 2,304 physical pixels per turn. `make desktop_image` builds `target/desktop/<BSP>/kernel8.img` with the Kenney CC0 notice and does not create a disk. `make test_desktop` exercises the real QEMU display, serial input and disposable disks. Physical board validation remains pending.
 
+### Use the desktop like a controller
+
+The desktop accepts controller actions through the **UART terminal**. Use the number row, not a terminal-specific keypad escape sequence. No USB or GPIO gamepad driver is required or included. Existing letter shortcuts and standalone images keep their behavior.
+
+| Button | Action |
+| --- | --- |
+| `8` `2` `4` `6` | Up, down, left, right. Use `8` and `2` to move through action menus. |
+| `1` | Confirm, enter, inspect or interact. In Settings this opens the action list; in the Observatory it samples the counters. |
+| `3` | Back: close a menu or reader, move up a directory, or leave an application. |
+| `5` | Secondary: select the Settings door from home, show browser actions, refresh counters or play in Arcade. |
+| `0` | Show or hide the current action menu. Opening it pauses Arcade and clears queued moves. Choose Play to resume. |
+
+Try `61021` from the Library door with default settings on a fresh disk. This walks to the Workshop, enters it, opens Actions, selects New file and opens the on-screen keyboard. Press `1615` to name the file `ab` and finish. Press `1101` to open it and choose Edit text, then `1615` to type and save `ab`. Menus adapt to the selected item, clipboard and write permissions. Delete and discard start on **Cancel**; explicitly select Yes to proceed.
+
+On the keyboard, navigate with `8246`, pick with Confirm, erase with Back and finish with `5` (submit a name or save a draft). `Aa` switches between lowercase/digits and uppercase/symbols. `SPC`, `Ret` and `Tab` insert whitespace; `Lft`, `Rgt`, `Beg` and `End` move the draft cursor. `Esc` cancels a name or requests discard confirmation. Filename restrictions still apply. `0` hides the keyboard for literal typing; **Ctrl-G** brings it back. Prompts opened by letter shortcuts accept digits literally until Ctrl-G is pressed.
+
+Uppercase `W`, `S`, `A` and `D` simulate a directional hold outside literal text entry. A press moves once, then repeats up to five times after a one-third-second delay at 10 Hz. `!` or any new input cancels the previous hold. The scheduler uses one deadline, emits at most one repeat per turn and skips missed intervals instead of replaying a backlog. No ongoing polling is needed when the hold expires.
+
 ### Remember a desktop session
 
 Press `ce` from the village to enter Settings, then use lowercase keys:
@@ -43,12 +61,13 @@ Press `ce` from the village to enter Settings, then use lowercase keys:
 | `p` | Toggle **Remember session**. Off by default so browsing alone does not write to existing village disks. |
 | `t` | Switch between normal and bright village colors. |
 | `i` | Toggle **Quick Open**: `e` opens a shelf directly instead of showing the action menu first. |
+| `z` | Swap the Confirm and Back buttons (`1` and `3`). The menu also offers this setting. |
 | `x` | Clear both browser bookmarks without deleting documents or resetting preferences. |
 | `q` | Return to the center door. From there `a` or `w` selects Library, `d` Workshop, and `s` Arcade. |
 
 Try `ceptiqa`, then `eeedq`: this enables all three options, opens the Library book, advances to page two and returns home. Wait for the village to reappear before stopping QEMU. On the next boot, press `e` to reopen the book on page two.
 
-Remember session saves the selected door and preferences automatically. Leave a browser with `q` to bookmark its directory, selection and open page. Library and Workshop have separate bookmarks. The browser matches exact paths, not file identities: a replacement with the same name may open. Missing directories fall back to root, missing selections to the room, and shorter documents to their last page. Restoring a reader never starts an edit. Drafts, clipboard contents and game state are not session data; use `k` in Arcade for game saves.
+Remember session saves the selected door and preferences automatically, including the button swap. Existing v0.30 records use the default mapping. A swapped record uses a previously reserved flag; older builds may fall back to the preceding snapshot. Back up the disk before downgrading. Leave a browser with `q` to bookmark its directory, selection and open page. Library and Workshop have separate bookmarks. The browser matches exact paths, not file identities: a replacement with the same name may open. Missing directories fall back to root, missing selections to the room, and shorter documents to their last page. Restoring a reader never starts an edit. Drafts, clipboard contents and game state are not session data; use `k` in Arcade for game saves.
 
 The desktop reads the marker and two session sectors once at startup. On a marked disk, sectors **129 and 130** alternate one 512-byte record per changed snapshot, outside HOSFS and its marker. Each record has a version, generation and corruption checksum. The newest valid record wins; if neither is valid, the desktop starts with defaults. A missing marker, unrecognized sector format, exhausted generation or storage failure leaves session changes in memory only (`RAM ONLY` in Settings). Disabling persistence writes a disabled record; local palette and input settings last until reboot. Clearing or disabling is **not secure erasure**: the previous bank can still hold paths and may be recovered if the latest record is damaged. Checksums detect accidental damage, not malicious changes. These recovery checks do not establish physical SD power-loss guarantees.
 

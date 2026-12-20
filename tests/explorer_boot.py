@@ -53,19 +53,36 @@ WORKSHOP = {
 
 
 DESKTOP = {
-    'home': '085e1493c9d98beb05902da62cbd9806e0726eeed7706963f723b300bf5982dd',
-    'workshop door': '07a387efa46e68a870e7f09b1f8ef3881fa77a3cef816b537da5df9c14979ae1',
-    'arcade door': '64cb4487fa692c7900b14e95e70f5b4d17dd0d7fee95ec461dcb2906055b84b9',
-    'observatory door': '6929f40389a867b459ee7ee5988b1a86f9796ce2ed0b4d37797354e225ae8b11',
-    'settings door': 'ec6d56c0e7b44bd193b0513217c9a1a2d5fb65fa3a52a3a698ba0199d8cb6673',
-    'defaults': 'b252d315d240cfedbe112e30a1bd0792e1c06d03004dcff99d51971868235b86',
-    'enabled': 'f6109b2313426aa49897186e4a76a1f4f53515675553283dfe6864e3f6be6224',
-    'disabled': '64cc94dcf4ab9842415b8e96a6efd1de9a99d3db1bfa013d94ca6d4d10ced7e0',
-    'ram': 'ce79887b9bb95d7d3023ffb5c65fb6cca9238e0a395bb96c69bb71b5a0d2a75e',
-    'ram enabled': 'd91b378a48c4161e648cc38856d9527d49fbc1bd746afe821d8a7edfbb77add2',
-    'bright settings': '7eca5ece13c7581c35712beaf618d47d993b58afb76d1fb59146b40ed632480c',
-    'bright library': '3ecbbef32a20492996ea4a0565b9e5c25a27dd4f279f9762b11ef6a95af14c56',
-    'bright workshop': 'b0fe88be27a733472a549074d72204d348dd83331a359d1fa5bb9229242dd30c',
+    'home': '4083fcedbc5c6b61b38a5af1aab550fa0466971a5e0eed7f650a9b307e0182b6',
+    'workshop door': 'fbb52bdd3008bfe8bf63dfb7c2465786417abbf60ab80ab3070c442d413efa77',
+    'arcade door': '780376a74c7878dbd96404c1bf3c53d740f6384acbf007860d297e7b38b189c2',
+    'observatory door': '777e3c61dcd9fa80cf5b6073736026126b1968032afbef4e17797d68269147e6',
+    'settings door': '980b13b15e3206f2e04784dc4117f7a07cbd8decd79c5027f225d4674481f16d',
+    'defaults': '3ade9b585947e581c6e65cca41802e9abfca11fbe07259dc1f985a34a870ebeb',
+    'enabled': '25686638befeef5af80cb4d7645851ceb9f091650ae3a61edb7054af8ec0a4b7',
+    'disabled': 'ab515af6570ec9dede06c25d45be77f26aeb0abaebaaafa77e429b54b8e5dd0b',
+    'ram': '03a8036c4539180e68559c2fb23778508a556889578bd21c67c1cd47b731a817',
+    'ram enabled': '48b34335b79d5c524efd59ab4bbe08763ebd91b590e2bbc78e3372251be57d70',
+    'bright settings': 'f9ba04a5739311be156829aee9f70fe0453fe4389cbb69dea3ce43f99391e502',
+    'bright library': '53a0d1a8a1020b6ffd378a5c420a9b3a892501827fca6badd83ca319bce99451',
+    'bright workshop': '6b350d29030e48e5ed3fe4d072a3a0906b0e1d48929b005ebabce236f02a684c',
+    'village actions': '5e493696bc85bfab145738451b7e1808e477297c15f67316c576f461d0b305f9',
+    'settings choice': '8563f504127fae76dc16b04eae0b3aa74ee52b3daa0eaa07fb739f8feb7d6bea',
+    'workshop actions': '55549a9f7a644cbfb079c809093f32788bb1534a9a75d448582c79eabd2b794d',
+    'new file choice': '6ca1f21cf973fb861ddffee909a56fd24a7942b38bd69067321e2ebd135eb9fb',
+    'repeated down': 'c626bb42b978c9f1175b92d0feebd3c1b6d3068e4a7302988ab2a62d92137635',
+    'name keyboard': 'eb2581080d679c70fbfbea893e30a410a4d28a158a1aa5fea408f3c3416cc9fb',
+    'name a': 'f51ec367663d43f43be0f4a89a070788b233c9ecf1f5c1a85a195afa6522e660',
+    'empty ab': '3b425a381f6a9580b794089f09071a8c32acaf2a61e5c01f71fe5d399967a9c3',
+    'draft keyboard': '02b30d73e6e33171a61067382f4c66aff880feb015c0b592e49fe10bd014766e',
+    'draft ab': 'b923564202db766dc1c04df9f42b10aa90765893683f075a1bf8dfaaef0bd8dd',
+    'saved ab': '863220f07e8a0fa3d825483c6c891a52ca54f4bec3188e056b819083b915a051',
+    'delete prompt': '6ed9a53246728a3eefd84a18681b11e68bd7d23176a36d6b2bb20535731eb958',
+    'arcade actions': 'dc1fe57b1eebae62343f9b75fdedb16fff11be50687d7da307bd7bbe5db38a50',
+    'play': 'f46dca198a07f4e2c155492cb96a61bb177a3f642c4835b097200c78a9dffa74',
+    'swapped': '80f352ed36f73bb3f4be1f97836c83fa67535f6319e276ea0f6f052245c39215',
+    'swapped menu': '00b02a73d1c3431f5171cb3885839dfca9630585eabd5ade3131c70f9ff9bcb5',
+    'remember swapped': 'b3207cbfa6799c8c97623ab770e21370a4d7be97b9a18c2b1e8433512847a528',
     'quick library': '6e8f9ad485e54a35de23ae5856a246b641ddfa77465ee37c283cc4d90c4b8582',
     'quick guides': '78b7c579c2110136d0c6652eb588da6aadefcfd3fd714fcd72af2358f7384911',
     'quick workshop': '62c29572fa21a1852ff1fb47decdf346e2ccf2707af11c092842acc968477c8e',
@@ -122,6 +139,32 @@ def check_sessions(disk, original, visit):
     visit([(b'ce', 'ram'), (b'pti', 'ram enabled')], missing=True)
 
 
+def check_controller(disk, original, visit):
+    disk.write_bytes(original)
+    visit([(b'0', 'village actions'), (b'2', 'settings choice'), (b'3', 'home'),
+           (b'11111', 'page1'), (b'6', 'page2'), (b'333', 'home'),
+           (b'610', 'workshop actions'), (b'S!', 'new file choice'), (b'8', 'workshop actions'),
+           (b'S', 'repeated down'), (b'33', 'workshop door'), (b'421', 'arcade'),
+           (b'0', 'arcade actions'), (b'1', 'play'), (b'0', 'arcade actions'), (b'3', 'arcade')])
+    # Use only buttons for both the filename and the draft. The first choice
+    # on a destructive prompt must cancel, even if Confirm is pressed twice.
+    visit([(b'61021', 'name keyboard'), (b'1', 'name a'), (b'61511', 'empty ab'),
+           (b'01', 'draft keyboard'), (b'161', 'draft ab'), (b'5', 'saved ab'),
+           (b'02222221', 'delete prompt'), (b'1', 'saved ab'), (b'3', 'workshop door')], writes=True)
+    raw = disk.read_bytes()
+    record = raw[1024 + 64 + 12 * 32:1024 + 64 + 13 * 32]
+    offset = record[2] * 512
+    if (record[12:].rstrip(b'\0') != b'ab' or record[4:6] != b'\x02\0'
+            or raw[offset:offset + 512] != b'ab'.ljust(512, b'\0') or raw[65536:] != original[65536:]):
+        raise RuntimeError('wrong controller text or out-of-volume write')
+    disk.write_bytes(original)
+    visit([(b'5102221', 'swapped'), (b'0', 'swapped menu'), (b'3', 'remember swapped')], writes=True)
+    visit([(b'', 'settings door'), (b'3', 'remember swapped'), (b'0', 'swapped menu'),
+           (b'11', 'settings door'), (b'43', 'library'), (b'1', 'home')], writes=True)
+    if disk.read_bytes()[:129 * 512] != original[:129 * 512]:
+        raise RuntimeError('button preference changed HOSFS or marker')
+
+
 def check_desktop(disk, original, visit):
     visit([(b'', 'home'), (b'enxfmt', 'library'), (b'qd', 'workshop door'), (b'e', 'workshop'),
            (b'qaeqdeq' * 4, 'workshop door'), (b's', 'observatory door'), (b'e', 'stats'),
@@ -143,6 +186,7 @@ def check_desktop(disk, original, visit):
     disk.write_bytes(original[:65536] + bytes(len(original) - 65536))
     visit([(b'sekq', 'arcade door'), (b'we', 'library'), (b'qce', 'ram'), (b'pti', 'ram enabled')])
     check_sessions(disk, original, visit)
+    check_controller(disk, original, visit)
 
 
 def check_workshop(disk, original, visit):
@@ -236,7 +280,7 @@ def main(qemu, machine, kernel, mode='readonly'):
 
         if mode == 'desktop':
             check_desktop(disk, original, visit)
-            print(f'{machine}: village routing, counters, handoffs, saves, sessions and recovery passed')
+            print(f'{machine}: village routing, counters, handoffs, sessions, recovery and controller input passed')
             return
 
         if mode == 'writable':

@@ -97,7 +97,7 @@ fn transfer(write: Option<(u64, Option<crate::explorer::Session>)>) -> bool {
 #[cfg(feature = "desktop")]
 pub(super) fn desktop<'a>(uart: &'static dyn All, store: &'a mut Store<Object>,
                           stores: &'a mut crate::adventure::Stores) -> impl FnMut() -> Step + 'a {
-  use crate::{adventure::{Controls, Game}, explorer::{Bookmark, Place::*, Prompt, Session, View, Village}, sim::Clock};
+  use crate::{adventure::{Controls, Game}, explorer::{Bookmark, Place::*, Prompt, Session, View, Village, pad::Pad}, sim::Clock};
   let timer = crate::time::time_manager();
   let mut game = Game::new(stores).expect("arcade schema");
   let mut clock = Clock::new(timer.frequency().get()).expect("arcade frequency");
@@ -106,6 +106,8 @@ pub(super) fn desktop<'a>(uart: &'static dyn All, store: &'a mut Store<Object>,
   let mut replies = REPLIES.receiver().unwrap();
   let mut echo = Echo::default();
   let mut village = Village::START;
+  let mut pad = Pad::default();
+  let hz = timer.frequency().get();
   let mut home = View::new();
   let mut marks = [Bookmark::ROOT; 2];
   let mut session_replies = SESSION_REPLIES.receiver().unwrap();
@@ -135,14 +137,31 @@ pub(super) fn desktop<'a>(uart: &'static dyn All, store: &'a mut Store<Object>,
         village.available = generation != u64::MAX;
       }
     }
-    if FAILED.swap(false, core::sync::atomic::Ordering::Relaxed) { clock.pause(); }
+    if FAILED.swap(false, core::sync::atomic::Ordering::Relaxed) {
+      clock.pause();
+      pad.release();
+    }
     if let Some(result) = super::checkpoint::poll() { controls.finish(&mut game, result); }
     if let Some(report) = replies.try_recv()
       && let Some(op) = browser.reply(&mut village, report) { submit(&mut browser, op); }
     if browser.resume_page() { return Step::Yield; }
+    if village.place == Workshop && pad.panel.is_some_and(|p| p.keyboard) && !browser.view().busy {
+      pad.follow(village, browser.view());
+    }
     let turn = echo.step(|| {
       if pending || browser.view().busy || controls.busy() { return None; }
-      let key = uart.try_read_char()?;
+      // Real input always cancels an outstanding hold before a synthetic step.
+      // Returning None for the synthetic event excludes it from serial echo.
+      let raw = uart.try_read_char();
+      let from_panel = pad.panel.is_some();
+      let action = if let Some(key) = raw {
+        pad.uart(key, village, browser.view(), timer.now(), hz)
+      } else {
+        let button = pad.due(timer.now(), hz)?;
+        pad.button(button, village, browser.view())
+      };
+      if village.place == Arcade && pad.panel.is_some() { clock.pause(); }
+      let Some(key) = action else { return raw; };
       match village.place {
         Home => {
           village.walk(key);
@@ -160,6 +179,7 @@ pub(super) fn desktop<'a>(uart: &'static dyn All, store: &'a mut Store<Object>,
             browser.suspend(&mut village, &mut marks)
           } else { browser.desktop_key(key) };
           if let Some(op) = op { submit(&mut browser, op); }
+          if from_panel { pad.follow(village, browser.view()); }
         }
         Settings => Session::settings(&mut village, &mut marks, key),
         Arcade if key != 'q' => {
@@ -169,7 +189,7 @@ pub(super) fn desktop<'a>(uart: &'static dyn All, store: &'a mut Store<Object>,
         _ if key == 'q' => { clock.pause(); village.place = Home; }
         _ => {}
       }
-      Some(key)
+      raw
     }, crate::io::echo);
     if village.place == Arcade && clock.advance(timer.now(), |action| game.step(action)).is_err() {
       clock.pause();
@@ -182,14 +202,20 @@ pub(super) fn desktop<'a>(uart: &'static dyn All, store: &'a mut Store<Object>,
         village.available = pending;
       }
     }
-    let changed = !pending && super::SCREEN.lock(|screen| match village.place {
+    let changed = !pending && !browser.view().busy && super::SCREEN.lock(|screen| match village.place {
+      _ if pad.panel.is_some() => {
+        let mut snapshot = if matches!(village.place, Library | Workshop) { *browser.view() } else { View::new() };
+        snapshot.panel = pad.panel;
+        screen.submit(&snapshot)
+      }
       Arcade => screen.submit_game(controls.view(&game), clock.deadline().is_some()),
-      Library | Workshop => !browser.view().busy && screen.submit(browser.view()),
+      Library | Workshop => screen.submit(browser.view()),
       Home | Observatory | Settings => { home.village = Some(village); screen.submit(&home) }
     });
     if changed { super::wake_tasks(1 << (super::ECS_TASK + 1)); }
     if turn == Step::Yield { return turn; }
-    match clock.deadline() {
+    let repeat = if pending || browser.view().busy || controls.busy() { None } else { pad.deadline() };
+    match clock.deadline().into_iter().chain(repeat).min() {
       None => Step::Wait,
       Some(at) if at <= timer.now() => Step::Yield,
       Some(at) => Step::SleepUntil(at),

@@ -64,6 +64,8 @@ pub(crate) struct View {
   pub quick: bool,
   #[cfg(any(feature = "desktop", test))]
   pub village: Option<Village>,
+  #[cfg(any(feature = "desktop", test))]
+  pub panel: Option<Panel>,
 }
 
 impl View {
@@ -72,7 +74,9 @@ impl View {
       mode: Mode::Room, notice: None, busy: false, page: Page::EMPTY,
       free: None, prompt: Prompt::None, name: [0; 20], carrying: false, cursor: 0, quick: false,
       #[cfg(any(feature = "desktop", test))]
-      village: None }
+      village: None,
+      #[cfg(any(feature = "desktop", test))]
+      panel: None }
   }
 }
 
@@ -90,12 +94,13 @@ pub(crate) struct Village {
   pub quick: bool,
   pub bright: bool,
   pub available: bool,
+  pub swapped: bool,
 }
 
 #[cfg(any(feature = "desktop", test))]
 impl Village {
   pub const START: Self = Self { door: 0, place: Place::Home, counters: [0; 7],
-    remember: false, quick: false, bright: false, available: true };
+    remember: false, quick: false, bright: false, swapped: false, available: true };
 
   pub fn walk(&mut self, key: char) {
     use Place::*;
@@ -134,19 +139,21 @@ pub(crate) struct Session {
   door: usize,
   quick: bool,
   bright: bool,
+  swapped: bool,
   pub marks: [Bookmark; 2],
 }
 
 #[cfg(any(feature = "desktop", test))]
 impl Session {
   pub fn capture(v: Village, marks: [Bookmark; 2]) -> Option<Self> {
-    v.remember.then_some(Self { door: v.door, quick: v.quick, bright: v.bright, marks })
+    v.remember.then_some(Self { door: v.door, quick: v.quick, bright: v.bright, swapped: v.swapped, marks })
   }
 
   pub fn restore(self, v: &mut Village) {
     v.door = self.door;
     v.quick = self.quick;
     v.bright = self.bright;
+    v.swapped = self.swapped;
     v.remember = true;
   }
 
@@ -158,6 +165,7 @@ impl Session {
       }
       't' => v.bright = !v.bright,
       'i' => v.quick = !v.quick,
+      'z' => v.swapped = !v.swapped,
       'x' => *marks = [Bookmark::ROOT; 2],
       'q' => v.place = Place::Home,
       _ => {}
@@ -174,7 +182,7 @@ impl Session {
     bytes[..6].copy_from_slice(b"HOSV1\0");
     bytes[8..16].copy_from_slice(&generation.to_le_bytes());
     if let Some(s) = session {
-      bytes[6] = 1 | (s.quick as u8) << 1 | (s.bright as u8) << 2;
+      bytes[6] = 1 | (s.quick as u8) << 1 | (s.bright as u8) << 2 | (s.swapped as u8) << 3;
       bytes[7] = s.door as u8;
       for (slot, mark) in bytes[16..404].as_chunks_mut::<194>().0.iter_mut().zip(s.marks) {
         let path = mark.directory.as_str().as_bytes();
@@ -211,7 +219,8 @@ impl Session {
         mark.page = u16::from_le_bytes([slot[192], slot[193]]) as usize;
         if mark.page > fs::MAX_FILE / 16 || (mark.page != 0 && mark.selected.is_none()) { return None; }
       }
-      session = Some(Self { door: bytes[7] as usize, quick: flags & 2 != 0, bright: flags & 4 != 0, marks });
+      session = Some(Self { door: bytes[7] as usize, quick: flags & 2 != 0, bright: flags & 4 != 0,
+        swapped: flags & 8 != 0, marks });
     }
     // Round-trip enforces the magic, flag mask, canonical paths and zero padding.
     (Self::encode(session, generation) == *bytes).then_some((generation, session))
@@ -233,6 +242,264 @@ impl Session {
       }
     }
     (newest.0, newest.1, writable && newest.0 != u64::MAX)
+  }
+}
+
+#[cfg(any(feature = "desktop", test))]
+pub(crate) use pad::Panel;
+
+#[cfg(any(feature = "desktop", test))]
+pub(crate) mod pad {
+  use super::{Kind, Mode, Path, Place, Prompt, View, Village};
+
+  // The input source supplies buttons; only this adapter knows the UART layout.
+  #[derive(Clone, Copy, Debug, PartialEq, Eq)]
+  pub enum Button { Up, Down, Left, Right, Confirm, Back, Secondary, Menu }
+  use Button::*;
+
+  #[derive(Clone, Copy, Debug, PartialEq, Eq)]
+  pub struct Panel {
+    pub title: &'static str,
+    pub cursor: usize,
+    pub len: usize,
+    pub keyboard: bool,
+    pub upper: bool,
+    pub swapped: bool,
+    choices: [Choice; 12],
+  }
+
+  // Each menu entry binds a visible label to an existing application command.
+  #[derive(Clone, Copy, Debug, PartialEq, Eq)]
+  enum Choice {
+    EnterLibrary, EnterWorkshop, EnterArcade, EnterObservatory, EnterSettings, SettingsDoor,
+    Home, Inspect, Open, Parent, Refresh, NewFile, NewDirectory, Rename, CopyFile, Move,
+    Paste, Delete, Edit, Close, Next, Previous, Play, Save, Load, Reset, Remember, Bright,
+    Quick, Clear, Swap, Cancel, DeleteYes, DiscardYes, DropTransfer,
+  }
+
+  impl Choice {
+    fn action(self, swapped: bool) -> (&'static str, char) {
+      use Choice::*;
+      match self {
+        EnterLibrary => ("Enter Library", 'e'), EnterWorkshop => ("Enter Workshop", 'e'),
+        EnterArcade => ("Enter Arcade", 'e'), EnterObservatory => ("Enter Observatory", 'e'),
+        EnterSettings => ("Enter Settings", 'e'), SettingsDoor => ("Select Settings", 'c'),
+        Home => ("Return to village", 'q'), Inspect => ("Inspect", 'e'), Open => ("Open", 'e'),
+        Parent => ("Parent directory", 'b'), Refresh => ("Refresh", 'r'), NewFile => ("New file", 'f'),
+        NewDirectory => ("New directory", 'n'), Rename => ("Rename", 't'), CopyFile => ("Copy file", 'c'),
+        Move => ("Move", 'm'), Paste => ("Paste as", 'v'), Delete => ("Delete...", 'x'),
+        Edit => ("Edit text", 'i'), Close => ("Close", 'b'), Next => ("Next page", 'd'),
+        Previous => ("Previous page", 'a'), Play => ("Play", 'g'), Save => ("Save game", 'k'),
+        Load => ("Load game", 'l'), Reset => ("Reset game", 'r'), Remember => ("Remember session", 'p'),
+        Bright => ("Bright village", 't'), Quick => ("Quick open", 'i'), Clear => ("Clear bookmarks", 'x'),
+        Swap if swapped => ("Swap: 3 OK / 1 Back", 'z'), Swap => ("Swap: 1 OK / 3 Back", 'z'),
+        Cancel => ("Cancel", 'n'), DeleteYes => ("Yes, delete", 'Y'), DiscardYes => ("Yes, discard", 'Y'),
+        DropTransfer => ("Cancel transfer", '\x1b'),
+      }
+    }
+  }
+
+  impl Panel {
+    pub fn valid(&self) -> bool {
+      self.cursor < self.len && if self.keyboard { self.len == 60 } else { self.len <= self.choices.len() }
+    }
+
+    fn add(&mut self, choice: Choice) {
+      self.choices[self.len] = choice;
+      self.len += 1;
+    }
+
+    pub fn menu(v: Village, view: &View) -> Self {
+      use Place::*;
+      use Choice as C;
+      let mut p = Self { title: "Village", cursor: 0, len: 0, keyboard: false, upper: false,
+        swapped: v.swapped, choices: [Choice::Cancel; 12] };
+      match v.place {
+        Home => {
+          p.add([C::EnterLibrary, C::EnterWorkshop, C::EnterArcade, C::EnterObservatory, C::EnterSettings][v.door]);
+          if v.door != 4 { p.add(C::SettingsDoor); }
+        }
+        Settings => {
+          p.title = "Settings";
+          for item in [C::Remember, C::Bright, C::Quick, C::Swap, C::Clear] { p.add(item); }
+        }
+        Observatory => { p.title = "Observatory"; p.add(C::Refresh); }
+        Arcade => { p.title = "Arcade - paused"; for item in [C::Play, C::Save, C::Load, C::Reset] { p.add(item); } }
+        Library | Workshop => {
+          let item = view.entries[view.selected];
+          let writable = v.place == Workshop && view.free.is_some();
+          let reserved = view.path == Path::ROOT && item.is_some_and(|i| i.name() == "quest");
+          if matches!(view.prompt, Prompt::Delete | Prompt::Discard) {
+            p.title = "Confirm action";
+            p.add(C::Cancel);
+            p.add(if view.prompt == Prompt::Delete { C::DeleteYes } else { C::DiscardYes });
+            return p;
+          }
+          p.title = if v.place == Workshop { "Workshop" } else { "Library" };
+          if view.mode == Mode::Reader {
+            if writable && !reserved && !view.page.binary && item.is_some_and(|i| i.kind == Kind::File) { p.add(C::Edit); }
+            if view.page.more { p.add(C::Next); }
+            if view.page.number > 1 { p.add(C::Previous); }
+            p.add(C::Close);
+          } else {
+            if item.is_some() { p.add(if view.quick || view.mode == Mode::Menu { C::Open } else { C::Inspect }); }
+            if writable {
+              p.add(C::NewFile); p.add(C::NewDirectory);
+              if let Some(i) = item && !reserved {
+                p.add(C::Rename);
+                if i.kind != Kind::Directory { p.add(C::CopyFile); }
+                p.add(C::Move); p.add(C::Delete);
+              }
+              if view.carrying { p.add(C::Paste); p.add(C::DropTransfer); }
+            }
+            if view.mode == Mode::Menu { p.add(C::Close); }
+            else {
+              if view.path != Path::ROOT { p.add(C::Parent); }
+              p.add(C::Refresh);
+            }
+          }
+        }
+      }
+      if v.place != Home { p.add(C::Home); }
+      p
+    }
+
+    pub fn keyboard(swapped: bool) -> Self {
+      Self { title: "Keyboard", cursor: 0, len: 60, keyboard: true, upper: false,
+        swapped, choices: [Choice::Cancel; 12] }
+    }
+
+    pub fn same_layout(mut self, other: Self) -> bool {
+      self.cursor = other.cursor;
+      self == other
+    }
+
+    pub fn label(&self, index: usize) -> &'static str {
+      if !self.keyboard { return self.choices[index].action(self.swapped).0; }
+      let chars = if self.upper { "ABCDEFGHIJKLMNOPQRSTUVWXYZ\"$%&'()*<>[\\] ^\x60{|}~._-!" }
+        else { "abcdefghijklmnopqrstuvwxyz0123456789._- !?,:;@/+=#" };
+      match index {
+        39 => "SPC",
+        0..50 => &chars[index..index + 1],
+        _ => ["Aa", "Del", "Lft", "Rgt", "Ret", "Tab", "Beg", "End", "OK", "Esc"][index - 50],
+      }
+    }
+
+    fn pick(&mut self) -> Option<char> {
+      match self.cursor {
+        39 => Some(' '),
+        0..50 => self.label(self.cursor).chars().next(),
+        50 => { self.upper = !self.upper; None }
+        _ => Some(['\x08', '\x02', '\x06', '\n', '\t', '\x01', '\x05', '\x13', '\x1b'][self.cursor - 51]),
+      }
+    }
+  }
+
+  #[derive(Default)]
+  pub struct Pad {
+    pub panel: Option<Panel>,
+    repeat: Option<(Button, u64, u8)>,
+  }
+
+  impl Pad {
+    pub fn deadline(&self) -> Option<u64> { self.repeat.map(|(_, at, _)| at) }
+    pub fn release(&mut self) { self.repeat = None; }
+
+    fn arm(&mut self, button: Button, now: u64, delay: u64, count: u8) {
+      self.repeat = now.checked_add(delay).filter(|at| at >> 56 == now >> 56)
+        .map(|at| (button, at, count));
+    }
+
+    // A UART hold has no reliable key-up. Limit it to five additional steps,
+    // and rebase late repeats instead of replaying a burst into a new screen.
+    pub fn due(&mut self, now: u64, hz: u32) -> Option<Button> {
+      let (button, at, left) = self.repeat?;
+      if now < at { return None; }
+      self.release();
+      if left > 1 { self.arm(button, now, u64::from(hz).div_ceil(10), left - 1); }
+      Some(button)
+    }
+
+    pub fn uart(&mut self, key: char, v: Village, view: &View, now: u64, hz: u32) -> Option<char> {
+      self.release();
+      if self.panel.is_none() && v.place == Place::Workshop && view.prompt != Prompt::None && key != '\x07' {
+        return Some(key);
+      }
+      let button = match key {
+        '8' | 'W' => Up, '2' | 'S' => Down, '4' | 'A' => Left, '6' | 'D' => Right,
+        '1' => if v.swapped { Back } else { Confirm },
+        '3' => if v.swapped { Confirm } else { Back },
+        '5' => Secondary, '0' | '\x07' => Menu,
+        '!' => return None,
+        _ if self.panel.is_some() => return None,
+        _ => return Some(key),
+      };
+      if matches!(key, 'W' | 'A' | 'S' | 'D') { self.arm(button, now, u64::from(hz).div_ceil(3), 5); }
+      self.button(button, v, view)
+    }
+
+    pub fn button(&mut self, button: Button, v: Village, view: &View) -> Option<char> {
+      use Place::*;
+      if button == Menu {
+        if self.panel.take().is_none() {
+          self.panel = Some(if v.place == Workshop && matches!(view.prompt, Prompt::Name(_) | Prompt::Edit) {
+            Panel::keyboard(v.swapped)
+          } else { Panel::menu(v, view) });
+        }
+        return None;
+      }
+      if let Some(p) = &mut self.panel {
+        let cols = if p.keyboard { 10 } else { 1 };
+        match button {
+          Up => p.cursor = (p.cursor + p.len - cols) % p.len,
+          Down => p.cursor = (p.cursor + cols) % p.len,
+          Left => p.cursor = p.cursor / cols * cols + (p.cursor + cols - 1) % cols,
+          Right => p.cursor = p.cursor / cols * cols + (p.cursor + 1) % cols,
+          Back if p.keyboard => return Some('\x08'),
+          Confirm | Secondary if p.keyboard => {
+            let key = if button == Secondary { '\x13' } else { p.pick()? };
+            return Some(if key == '\x13' && matches!(view.prompt, Prompt::Name(_)) { '\n' } else { key });
+          }
+          Back => {
+            self.panel = None;
+            if matches!(view.prompt, Prompt::Delete | Prompt::Discard) { return Some('n'); }
+          }
+          Confirm => {
+            let key = p.choices[p.cursor].action(p.swapped).1;
+            self.panel = None;
+            return Some(key);
+          }
+          _ => {}
+        }
+        return None;
+      }
+      match button {
+        Up => Some('w'), Down => Some('s'), Left => Some('a'), Right => Some('d'),
+        Confirm => Some(match v.place { Observatory => 'r', Settings => return self.button(Menu, v, view), _ => 'e' }),
+        Back => Some(match v.place {
+          Home => 'c',
+          Library | Workshop if view.mode != Mode::Room || view.path != Path::ROOT => 'b',
+          _ => 'q',
+        }),
+        Secondary => Some(match v.place {
+          Home => 'c', Arcade => 'g', Observatory => 'r', _ => return self.button(Menu, v, view),
+        }),
+        Menu => None,
+      }
+    }
+
+    // Only controller-originated prompts capture digits. Raw text entry keeps
+    // all command letters and numbers literal until the user requests the pad.
+    pub fn follow(&mut self, v: Village, view: &View) {
+      if v.place != Place::Workshop { return; }
+      match view.prompt {
+        Prompt::Name(_) | Prompt::Edit => {
+          if self.panel.is_none() { self.panel = Some(Panel::keyboard(v.swapped)); }
+        }
+        Prompt::Delete | Prompt::Discard => self.panel = Some(Panel::menu(v, view)),
+        Prompt::None => self.panel = None,
+      }
+    }
   }
 }
 
@@ -715,6 +982,131 @@ mod tests {
   }
 
   #[test]
+  fn controller_context_filters_actions_and_defaults_to_cancel() {
+    use pad::{Button::*, Pad};
+    let mut v = Village { place: Place::Workshop, ..Village::START };
+    let mut view = View::new();
+    view.free = Some(512);
+    view.carrying = true;
+    view.path = Path::parse("/Guides").unwrap();
+    view.len = 1;
+    let labels = |v, view: &View| {
+      let menu = Panel::menu(v, view);
+      assert!((1..=12).contains(&menu.len));
+      (0..menu.len).map(|i| menu.label(i)).collect::<Vec<_>>()
+    };
+    view.entries[0] = Some(Info::fixture("Book", Kind::File, 1));
+    let options = labels(v, &view);
+    assert_eq!(options.len(), 12);
+    for option in ["Copy file", "Delete...", "Move", "Paste as", "Parent directory"] {
+      assert!(options.contains(&option));
+    }
+    assert_eq!(labels(Village { place: Place::Library, ..v }, &view),
+      ["Inspect", "Parent directory", "Refresh", "Return to village"]);
+    view.path = Path::ROOT;
+    view.entries[0] = Some(Info::fixture("quest", Kind::File, 1));
+    assert!(!labels(v, &view).contains(&"Move"));
+    view.mode = Mode::Reader;
+    for (name, kind, binary, editable) in [("quest", Kind::File, false, false), ("text", Kind::File, false, true),
+      ("sealed", Kind::ReadOnly, false, false), ("raw", Kind::File, true, false)] {
+      view.entries[0] = Some(Info::fixture(name, kind, 1));
+      view.page.binary = binary;
+      assert_eq!(labels(v, &view).contains(&"Edit text"), editable);
+    }
+    let mut pad = Pad::default();
+    for prompt in [Prompt::Delete, Prompt::Discard] {
+      view.prompt = prompt;
+      pad.follow(v, &view);
+      assert_eq!(pad.button(Confirm, v, &view), Some('n'));
+      pad.follow(v, &view);
+      assert_eq!(pad.button(Down, v, &view), None);
+      assert_eq!(pad.button(Confirm, v, &view), Some('Y'));
+    }
+    view.prompt = Prompt::None;
+    for place in [Place::Home, Place::Settings, Place::Arcade, Place::Observatory] {
+      v.place = place;
+      assert!(labels(v, &view).iter().all(|s| s.len() <= 22));
+    }
+  }
+
+  #[test]
+  fn controller_keyboard_preserves_literal_input_and_mapping_across_sessions() {
+    use pad::{Button::*, Pad};
+    let mut v = Village { place: Place::Workshop, remember: true, ..Village::START };
+    let mut marks = [Bookmark::ROOT; 2];
+    let mut pad = Pad::default();
+    let mut view = View::new();
+    view.prompt = Prompt::Name(Change::Create(Kind::File));
+    for key in "0123456789WASD!q".chars() { assert_eq!(pad.uart(key, v, &view, 0, 300), Some(key)); }
+    assert_eq!(pad.uart('\x07', v, &view, 0, 300), None);
+    assert_eq!(pad.button(Confirm, v, &view), Some('a'));
+    pad.button(Up, v, &view);
+    assert_eq!(pad.button(Confirm, v, &view), None);
+    pad.button(Down, v, &view);
+    assert_eq!(pad.button(Confirm, v, &view), Some('A'));
+    assert_eq!(pad.button(Secondary, v, &view), Some('\n'));
+    view.prompt = Prompt::Edit;
+    assert_eq!(pad.button(Secondary, v, &view), Some('\x13'));
+    assert_eq!(pad.button(Back, v, &view), Some('\x08'));
+    for (i, expected) in ['\x08','\x02','\x06','\n','\t','\x01','\x05','\x13','\x1b'].into_iter().enumerate() {
+      pad.panel.as_mut().unwrap().cursor = i + 51;
+      assert_eq!(pad.button(Confirm, v, &view), Some(expected));
+    }
+    let mut printable = [false; 95];
+    for upper in [false, true] {
+      for cursor in 0..50 {
+        let keys = pad.panel.as_mut().unwrap();
+        keys.upper = upper;
+        keys.cursor = cursor;
+        let ch = pad.button(Confirm, v, &view).unwrap();
+        printable[ch as usize - 32] = true;
+      }
+    }
+    assert!(printable.into_iter().all(|present| present));
+    pad.button(Menu, v, &view);
+    assert!(pad.panel.is_none());
+    Session::settings(&mut v, &mut marks, 'z');
+    let bytes = Session::encode(Session::capture(v, marks), 1);
+    let mut restored = Village::START;
+    Session::decode(&bytes).unwrap().1.unwrap().restore(&mut restored);
+    assert!(restored.swapped);
+    assert_eq!(pad.uart('3', restored, &view, 0, 300), Some('e'));
+    assert_eq!(pad.uart('1', restored, &view, 0, 300), Some('c'));
+  }
+
+  #[test]
+  fn controller_repeat_rebases_cancels_and_expires_under_pressure() {
+    use pad::{Button::*, Pad};
+    let v = Village::START;
+    let view = View::new();
+    let mut pad = Pad::default();
+    assert!(size_of::<Pad>() <= 128);
+    assert_eq!(pad.uart('W', v, &view, 0, 300), Some('w'));
+    assert_eq!(pad.deadline(), Some(100));
+    assert_eq!(pad.due(99, 300), None);
+    for at in [1000, 1030, 1060, 1090, 1120] {
+      assert_eq!(pad.due(at, 300), Some(Up));
+      assert_eq!(pad.due(at, 300), None);
+    }
+    assert_eq!(pad.deadline(), None);
+    pad.uart('A', v, &view, u64::MAX, 300);
+    assert_eq!(pad.deadline(), None);
+    pad.uart('D', v, &view, (1 << 56) - 1, 300);
+    assert_eq!(pad.deadline(), None);
+    pad.panel = Some(Panel::keyboard(false));
+    for i in 0..10000 {
+      pad.uart('S', v, &view, i, 300);
+      pad.uart('!', v, &view, i + 100, 300);
+      assert_eq!(pad.deadline(), None);
+      pad.button(if i % 3 == 0 { Left } else { Right }, v, &view);
+      assert!(pad.panel.unwrap().cursor < 60);
+    }
+    pad.uart('W', v, &view, 0, 300);
+    pad.uart('0', v, &view, 100, 300);
+    assert!(pad.panel.is_none() && pad.due(100, 300).is_none());
+  }
+
+  #[test]
   fn session_canonical_format_rejects_damage_and_invalid_fields() {
     let mut disk = marked();
     assert_eq!(Session::load(&disk), (0, None, true));
@@ -740,7 +1132,7 @@ mod tests {
       assert_eq!(Session::load(&disk), (0, None, false));
       disk[0][i] ^= 1;
     }
-    for (i, byte) in [(4, b'2'), (6, 9), (7, 5), (8, 0), (16, b'.'), (113, b'Z'),
+    for (i, byte) in [(4, b'2'), (6, 17), (7, 5), (8, 0), (16, b'.'), (113, b'Z'),
                       (208, 1), (209, 3), (403, 1), (504, 1)] {
       let mut invalid = good;
       invalid[i] = byte;

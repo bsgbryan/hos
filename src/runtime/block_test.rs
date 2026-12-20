@@ -26,6 +26,16 @@ pub(super) fn start(task: &mut impl FnMut() -> Step) {
   let frame = Buffer::new(frame, 129).err().unwrap();
   let mut max = Buffer::new(frame, 128).ok().unwrap();
   assert_eq!(max.sectors()[127], [0; 512]);
+  max.sectors()[0].fill(7);
+  max.sectors()[127].fill(9);
+  max.resize(1).unwrap();
+  for bad in [0, 129, usize::MAX] {
+    assert_eq!(max.resize(bad), Err(Error::Length));
+    assert_eq!(max.sectors(), &[[7; 512]]);
+  }
+  max.resize(128).unwrap();
+  assert_eq!(max.sectors()[0], [7; 512]);
+  assert!(max.sectors()[1..].iter().flatten().all(|&b| b == 0));
   drop(max);
   for i in 0..16 { assert!(post(Completion::Value(|_| {}, i)).is_ok()); }
   for tag in 0..8 {

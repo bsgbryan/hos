@@ -10,7 +10,7 @@ mod echo;
 #[cfg(feature = "block_test")]
 mod block_test;
 #[cfg(feature = "fs_test")]
-mod fs_test;
+pub(crate) mod fs_test;
 #[cfg(feature = "io_test")]
 mod io_test;
 #[cfg(feature = "scheduler_test")]

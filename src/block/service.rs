@@ -12,10 +12,22 @@ pub struct Buffer {
 impl Buffer {
   /// Zero the requested sectors, returning the untouched frame for invalid lengths.
   pub fn new(frame: memory::Frame, count: usize) -> Result<Self, memory::Frame> {
-    if !(1..=memory::FRAME_SIZE / size_of::<Sector>()).contains(&count) { return Err(frame); }
-    // SAFETY: the lease owns the entire identity-mapped frame. Initialize before borrowing.
-    unsafe { (frame.address() as *mut Sector).write_bytes(0, count); }
-    Ok(Self { frame, count })
+    let mut buffer = Self { frame, count: 0 };
+    if buffer.resize(count).is_err() { return Err(buffer.frame); }
+    Ok(buffer)
+  }
+
+  /// Reuse a returned transfer frame. Never expose stale bytes on growth.
+  pub(crate) fn resize(&mut self, count: usize) -> Result<(), Error> {
+    if !(1..=memory::FRAME_SIZE / size_of::<Sector>()).contains(&count) { return Err(Error::Length); }
+    let old = self.count;
+    if count > old {
+      // SAFETY: the exclusive lease owns the whole identity-mapped frame.
+      // Initialize the checked suffix before extending the accessible prefix.
+      unsafe { (self.frame.address() as *mut Sector).add(old).write_bytes(0, count - old); }
+    }
+    self.count = count;
+    Ok(())
   }
 
   /// Borrow the entire transfer, never the uninitialized frame tail.
@@ -88,7 +100,14 @@ pub(crate) fn task() -> impl FnMut() -> Step {
         Target::Ram => (ram.step(req.op, req.start, count, done, sector), ram.stats),
         Target::Sd => (sd.step(req.op, req.start, count, done, sector), sd.stats),
       };
-      if progress == Ready(Ok(())) { done += 1; }
+      if progress == Ready(Ok(())) {
+        done += 1;
+        #[cfg(feature = "fs_test")]
+        if req.op == Op::Write && crate::runtime::fs_test::cut_power() {
+          // The harness terminates this VM before any more storage work.
+          return Step::Wait;
+        }
+      }
       match progress {
         Ready(result) if result.is_err() || done == count => {
           delivery = Some(Completion::Block(Report { request: req, done, result, stats }));

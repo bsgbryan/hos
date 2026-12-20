@@ -10,7 +10,7 @@ HOS runs a cooperative, tickless scheduler on core 0 and three independently sle
 
 [Block storage](src/block.rs) supports asynchronous RAM and SD sector transfers. `make test_block` exercises a disposable QEMU image and missing media. Normal boot leaves the slot untouched. The SD driver targets QEMU’s primary SDHCI routing, not physical pin, power or clock setup. Hot swapping is not supported.
 
-[HOSFS](src/fs.rs) stores small files and nested directories in a 16-sector volume. `make test_fs` checks persistence across QEMU boots and rejection of corrupt metadata and data. Normal boot never formats or mounts a device.
+[HOSFS v2](src/fs.rs) supports 30 entries, files up to 8 KiB, offset I/O, append and redundant directory snapshots. It uses the first 128 sectors on SD or 16 on RAM. V1 mounts read-only; export files before reformatting. `make test_fs` checks persistence, corruption and interrupted writes on disposable QEMU images. Normal boot never formats or mounts a device.
 
 # Documentation
 

@@ -15,18 +15,23 @@
 //!
 //! Eight waiting operations share one active slot. Each open file owns one
 //! 64 KiB frame; disk I/O uses at most one additional scratch frame. Metadata
-//! queries use no block requests. Full-file writes issue at most two: first
-//! the unused data sector, then the new directory. Failed directory writes
-//! invalidate the mount. Drop remaining handles before remounting. Checksums
-//! detect accidental damage, not tampering. The single directory sector is
-//! not a journal: a torn write or lost power can still destroy the volume.
+//! queries use no block requests. ReadAt returns a short read at EOF;
+//! WriteAt preserves the rest of the file and zero-fills holes. Partial I/O
+//! verifies the entire old extent, trading extra reads for a single checksum.
+//! File::bytes still addresses the first sector; File::contents spans staging.
 //!
-//! # Layout and scope
+//! # Layout and recovery
 //!
-//! HOSFS v1 occupies LBAs 0..=15, not a partition. Formatting replaces LBA 0
-//! (including any existing partition table). Fourteen records share the root
-//! directory table; each nonempty file occupies one 512-byte sector. Names
-//! are case-sensitive. Sealing protects file contents, not directory removal.
+//! V2 uses LBAs 0..128 on SD or 0..16 on RAM (exclusive ends). Format
+//! destroys existing metadata including any partition table. V1 mounts read-only;
+//! export its files before formatting. Do not mix raw writes with mounted I/O.
+//! Thirty entries share two alternating directory snapshots. A replacement
+//! needs a new contiguous extent even when overwriting. The previous directory
+//! stays live until publication; a failed publication invalidates the mount.
+//! Drop outstanding handles before remounting. Recovery selects the newest
+//! structurally valid snapshot. Check verifies live data separately. Checksums
+//! detect accidental damage, not tampering. Ordering assumes completed sector
+//! writes persist in order; no physical power-loss or device flush guarantee.
 //!
 //! Slot IDs play the role of entity IDs, with metadata and extents keyed by
 //! slot. All lookups need both identity and parent/name, and mutations must
@@ -59,8 +64,14 @@ pub enum Error {
   IsDirectory,
   /// Cannot remove a directory containing children.
   NotEmpty,
-  /// No more directory slots.
+  /// No more directory slots or insufficient free sectors.
   Full,
+  /// Free sectors exist but not in a sufficiently long run.
+  Fragmented,
+  /// V1 media cannot be modified in place.
+  Legacy,
+  /// Refuse to wrap the generation counter.
+  Generation,
   /// Volume or entry already leased.
   Busy,
   /// No current volume.
@@ -135,19 +146,42 @@ impl Info {
   }
 }
 
-// Static backend contract for single-sector files. Each mutation operates on
-// a private snapshot; only a confirmed header write publishes that snapshot.
+/// Maximum logical file length and staging capacity on v2.
+pub const MAX_FILE: usize = 8192;
+
+/// Allocation and recovery snapshot. Counts exclude metadata sectors.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub struct Space {
+  /// Current publication sequence, absent on legacy read-only media.
+  pub generation: Option<u64>,
+  /// Sectors not referenced by any live extent.
+  pub free: usize,
+  /// Largest contiguous allocation possible without compaction.
+  pub largest: usize,
+  /// Number of distinct runs of free sectors.
+  pub runs: usize,
+  /// Only one valid snapshot remains; a successful publication repairs redundancy.
+  pub degraded: bool,
+  /// Candidate starts examined by the last committed replacement since mount.
+  pub allocation_probes: usize,
+}
+
+// Private snapshots are published only after a confirmed metadata write.
 trait Volume: Namespace + Copy {
-  fn empty() -> Self;
-  fn encode(&self, sector: &mut block::Sector);
-  fn decode(sector: &block::Sector) -> Result<Self, Error>;
+  fn empty(limit: u8) -> Self;
+  fn encode(&self, bytes: &mut [u8]);
+  fn mount(bytes: &[u8], limit: u8) -> Result<Self, Error>;
+  fn advance(&mut self) -> Result<u64, Error>;
+  fn space(&self) -> Space;
+  fn generation(&self) -> Option<u64>;
   fn create(&mut self, path: &Path, kind: Kind) -> Result<(), Error>;
-  fn remove(&mut self, path: &Path, leases: u16) -> Result<(), Error>;
-  fn seal(&mut self, path: &Path, leases: u16) -> Result<(), Error>;
+  fn remove(&mut self, path: &Path, leases: u32) -> Result<(), Error>;
+  fn seal(&mut self, path: &Path, leases: u32) -> Result<(), Error>;
   fn file(&self, path: &Path, write: bool) -> Result<u8, Error>;
-  fn extent(&self, id: u8) -> Result<u8, Error>;
-  fn verify(&self, id: u8, data: &block::Sector) -> Result<usize, Error>;
-  fn replace(&mut self, id: u8, bytes: &[u8], data: &mut block::Sector) -> Result<u8, Error>;
+  fn extent(&self, id: u8) -> Result<(u8, usize), Error>;
+  fn next_file(&self, after: u8) -> Option<u8>;
+  fn verify(&self, id: u8, data: &[u8]) -> Result<(), Error>;
+  fn replace(&mut self, id: u8, size: usize, data: &[u8]) -> Result<u8, Error>;
 }
 
 /// Namespace interface independent of the on-disk record encoding.

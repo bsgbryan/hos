@@ -1,6 +1,7 @@
 # SPDX-License-Identifier: MIT OR Apache-2.0
 """Exercise the BSP guards through Cargo, including feature resolution."""
 
+import itertools
 import json
 import subprocess
 import unittest
@@ -40,9 +41,9 @@ class BoardSelection(unittest.TestCase):
                              'bsp_rpi3', 'bsp_rpi4')
 
     def test_async_io_images_have_no_unexpected_diagnostics(self):
-        for board in ('bsp_rpi3', 'bsp_rpi4'):
-            with self.subTest(board=board):
-                result = check_kernel(board, 'io_test')
+        for board, feature in itertools.product(('bsp_rpi3', 'bsp_rpi4'), ('io_test', 'block_test')):
+            with self.subTest(board=board, feature=feature):
+                result = check_kernel(board, feature)
                 self.assertEqual(result.returncode, 0, result.stderr + result.stdout)
                 messages = [event['message']['message'] for event in map(json.loads, result.stdout.splitlines())
                             if event['reason'] == 'compiler-message'

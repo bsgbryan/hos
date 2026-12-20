@@ -48,6 +48,17 @@ boot_args = {
     'memory': ['-dtb', str(Path(image).with_name('memory.dtb'))],
     'fallback': ['-append', 'unsupported-tag'],
 }.get(mode, [])
+media = tempfile.TemporaryDirectory()
+disk = Path(media.name) / 'test.img'
+sectors = 1 << (23 if mode == 'sdhc' else 16)
+marker = sectors.to_bytes(8, 'little') + b'HOS disposable SD fixture'.ljust(504, b'\xa5')
+payload = bytes(range(256)) * 2 + bytes([0x92]) * 512
+if mode in ('block', 'sdhc'):
+    with disk.open('xb') as fixture:
+        fixture.write(marker)
+        fixture.seek((sectors - 1) * 512)
+        fixture.write(b'\x5a' * 512)
+    boot_args += ['-drive', f'if=sd,format=raw,file={disk}']
 burst = bytes(range(128))
 messages = [b'H', b'OS42', b'\r', burst, burst, burst, b'\x80\xff', b'!']
 pending = b''
@@ -96,6 +107,17 @@ with tempfile.TemporaryDirectory() as trace_dir, subprocess.Popen(
                 expect(b'^' + re.escape(sent.replace(b'\r', b'\n')))
             if pending or select.select([vm.stdout], [], [], 0.02)[0]:
                 raise RuntimeError('Unexpected extra serial output after echo')
+        elif mode in ('block', 'sdhc', 'no_media'):
+            expect(b'HOS ready: UART echo\n')
+            expect(b'Block: FIFO, pressure, diagnostics and 768 worker transfers verified\n')
+            expect(b'Block: SD write and cold read verified\n' if mode != 'no_media'
+                   else b'Block: NoMedia verified\n')
+            if vm.stdin is None:
+                raise RuntimeError('QEMU stdin pipe is unavailable')
+            time.sleep(0.02)
+            vm.stdin.write(b'Z')
+            vm.stdin.flush()
+            expect(b'^Z')
         elif mode == 'io':
             expect(b'IO: timer exhaustion and stalled deadline verified\n')
             expect(b'IO: Length, Full and duplicate cancellation verified\n')
@@ -190,7 +212,15 @@ with tempfile.TemporaryDirectory() as trace_dir, subprocess.Popen(
         except subprocess.TimeoutExpired:
             vm.kill()
             vm.wait(timeout=2)
-    if mode in ('normal', 'timers', 'scheduler', 'smp', 'channels', 'io'):
+    if mode in ('block', 'sdhc'):
+        with disk.open('rb') as fixture:
+            if fixture.read(2048) != marker + payload + bytes(512):
+                raise RuntimeError('SD image or guard sector mismatch')
+            fixture.seek(-512, os.SEEK_END)
+            if fixture.read() != b'\x5a' * 512:
+                raise RuntimeError('Last sector changed after rejected write')
+    media.cleanup()
+    if mode in ('normal', 'timers', 'scheduler', 'smp', 'channels', 'io', 'block', 'sdhc', 'no_media'):
         trace = (Path(trace_dir) / 'qemu.log').read_bytes()
         if not re.search(rb'\bwfi\b', trace):
             raise RuntimeError('No WFI in the executed instruction blocks')
@@ -202,11 +232,15 @@ with tempfile.TemporaryDirectory() as trace_dir, subprocess.Popen(
             expected = {2} if mode == 'smp' else {0}
             if mode == 'io' and core == 2:
                 expected = {1}
+            if mode in ('block', 'sdhc', 'no_media'):
+                expected = {1}
             if mode == 'channels':
                 # Core 1 can still be finishing its frame callback when the next job arrives.
                 expected = {1, 2} if core == 1 else {1}
             if count not in expected:
                 raise RuntimeError(f'Expected {expected} IPIs on CPU {core}, got {count}')
+        if mode in ('block', 'sdhc', 'no_media') and not 1 <= irqs <= 769:
+            raise RuntimeError(f'Unexpected storage wake count: {irqs}')
         if mode == 'io' and irqs != 21:
             raise RuntimeError(f'Expected 18 TX, one timer, one remote submission and one RX IRQ, got {irqs}')
         if mode == 'channels' and not 2 <= irqs <= 1538:

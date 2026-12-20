@@ -55,6 +55,9 @@ pub(super) mod map {
   }
 }
 
+// Primary SDHCI, where QEMU routes the SD slot on both machines.
+pub(crate) const SDHCI: usize = map::mmio::START + 0x0030_0000;
+
 pub(crate) fn worker_base() -> usize { &raw const __worker_base as usize }
 
 pub(crate) fn kernel_end() -> usize { &raw const __kernel_end as usize }

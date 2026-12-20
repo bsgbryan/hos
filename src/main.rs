@@ -14,6 +14,7 @@
 #![no_main]
 #![no_std]
 
+pub mod block;
 mod bsp;
 pub mod channel;
 mod common;

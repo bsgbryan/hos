@@ -16,6 +16,8 @@ pub enum Completion {
   /// Transfer a physical frame lease to core 0.
   Frame(fn(Frame), Frame),
   /// Deliver the terminal state of an asynchronous device request.
+  Block(crate::block::Report),
+  /// Deliver an asynchronous UART result.
   Io(fn(crate::io::Report), crate::io::Report),
 }
 
@@ -38,6 +40,7 @@ pub(super) fn task() -> impl FnMut() -> Step {
     let more = receiver.drain_turn(BATCH, |message| match message {
       Completion::Value(run, value) => run(value),
       Completion::Frame(run, frame) => run(frame),
+      Completion::Block(report) => (report.request.complete)(report),
       Completion::Io(run, report) => run(report),
     });
     if more { Step::Yield } else { Step::Wait }

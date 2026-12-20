@@ -7,6 +7,8 @@ pub(crate) mod completion;
 #[cfg(feature = "channel_test")]
 mod channel_test;
 mod echo;
+#[cfg(feature = "block_test")]
+mod block_test;
 #[cfg(feature = "io_test")]
 mod io_test;
 #[cfg(feature = "scheduler_test")]
@@ -22,6 +24,7 @@ use scheduler::{Clock, ReadySet, Scheduler, Task};
 static READY: ReadySet = ReadySet::new();
 const CONSOLE: u64 = 1 << 0;
 const IO_TASK: usize = 2;
+const BLOCK_TASK: usize = 3;
 
 pub fn wake_io() { READY.publish(1 << IO_TASK); }
 
@@ -31,8 +34,11 @@ pub fn tx_ready() {
   wake_io();
 }
 
-pub fn notify_io() {
-  READY.publish_and_notify(1 << IO_TASK, || {
+pub fn notify_io() { notify(IO_TASK); }
+pub fn notify_block() { notify(BLOCK_TASK); }
+
+fn notify(task: usize) {
+  READY.publish_and_notify(1 << task, || {
     if crate::smp::current_core() != 0 { crate::bsp::notify_boot(); }
   });
 }
@@ -65,16 +71,19 @@ pub fn run(uart: &'static dyn All) -> ! {
   let mut state = echo::Echo::default();
   let mut echo = || state.step(|| uart.try_read_char(), crate::io::echo);
   let mut io = crate::io::task();
+  let mut block = crate::block::task();
   let budget = u64::from(clock.frequency().get()).div_ceil(1000); // 1 ms
 
   let mut completions = completion::task();
+  #[cfg(feature = "block_test")]
+  block_test::start(&mut block);
   #[cfg(feature = "channel_test")]
   channel_test::start();
   #[cfg(feature = "io_test")]
   io_test::start(&mut echo, &mut completions, budget);
 
   #[cfg(feature = "scheduler_test")]
-  self_test::run(&mut echo, &mut completions, &mut io, budget);
+  self_test::run(&mut echo, &mut completions, &mut io, &mut block, budget);
 
   #[cfg(not(feature = "scheduler_test"))]
   {
@@ -82,6 +91,7 @@ pub fn run(uart: &'static dyn All) -> ! {
       Task::new(budget, &mut echo),
       Task::new(budget, &mut completions),
       Task::new(budget, &mut io),
+      Task::new(budget, &mut block),
     ]);
     crate::info!("HOS ready: UART echo");
     loop { dispatch(&mut scheduler); }

@@ -79,7 +79,7 @@ nm: kernel
 	$(NM_BINARY) --demangle --print-size --numeric-sort target/$(elf)
 
 host := unit register_io descriptors status controls
-boots := test_exceptions test_timers test_scheduler test_memory test_smp test_channels test_io
+boots := test_exceptions test_timers test_scheduler test_memory test_smp test_channels test_io test_block
 .PHONY: test test_tools test_unit test_diagnostics test_boot $(boots) $(host)
 test: test_tools test_unit test_diagnostics test_boot $(boots) test_entry
 
@@ -112,6 +112,7 @@ test_memory: scenario := memory
 test_smp: scenario := smp
 test_channels: scenario := channel
 test_io: scenario := io
+test_block: scenario := block
 test_exceptions: mode := faults
 mode = $(patsubst test_%,%,$@)
 out = target/$(scenario)-test/$(BSP)
@@ -121,3 +122,5 @@ $(boots):
 	$(if $(filter memory,$(scenario)),dtc -I dts -O dtb -o $(out)/memory.dtb tests/memory.dts)
 	$(boot) $(out)/kernel8.img $(mode)
 	$(if $(filter memory,$(scenario)),$(boot) $(out)/kernel8.img fallback)
+	$(if $(filter block,$(scenario)),$(boot) $(out)/kernel8.img sdhc)
+	$(if $(filter block,$(scenario)),$(boot) $(out)/kernel8.img no_media)

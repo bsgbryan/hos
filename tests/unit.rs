@@ -29,6 +29,8 @@ mod controllers;
 mod uart_rx;
 #[path = "../src/bsp/device_driver/uart_tx.rs"]
 mod uart_tx;
+#[path = "../src/block.rs"]
+mod block;
 #[path = "../src/io.rs"]
 mod io;
 mod irq;

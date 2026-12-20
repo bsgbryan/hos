@@ -31,6 +31,8 @@ mod uart_rx;
 mod uart_tx;
 #[path = "../src/block.rs"]
 mod block;
+#[path = "../src/ecs.rs"]
+mod ecs;
 #[path = "../src/fs.rs"]
 mod fs;
 #[path = "../src/io.rs"]

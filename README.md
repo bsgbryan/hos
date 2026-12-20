@@ -12,6 +12,8 @@ HOS runs a cooperative, tickless scheduler on core 0 and three independently sle
 
 [HOSFS v2](src/fs.rs) supports 30 entries, files up to 8 KiB, offset I/O, append and redundant directory snapshots. It uses the first 128 sectors on SD or 16 on RAM. V1 mounts read-only; export files before reformatting. `make test_fs` checks persistence, corruption and interrupted writes on disposable QEMU images. Normal boot never formats or mounts a device.
 
+The [headless ECS](src/ecs.rs) runs explicitly requested simulation ticks on core 0. `make test_ecs` exercises ordered systems, deferred changes and worker submissions. Normal boot starts with an empty world and no periodic wakeups. There is no renderer or playable interface yet.
+
 # Documentation
 
 ## Kernel

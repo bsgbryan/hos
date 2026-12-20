@@ -4,6 +4,7 @@
 import itertools
 import json
 import subprocess
+import tempfile
 import unittest
 from pathlib import Path
 
@@ -40,8 +41,8 @@ class BoardSelection(unittest.TestCase):
         self.assert_rejected('Conflicting BSPs. Enable only one of `bsp_rpi3` or `bsp_rpi4`.',
                              'bsp_rpi3', 'bsp_rpi4')
 
-    def test_async_io_images_have_no_unexpected_diagnostics(self):
-        for board, feature in itertools.product(('bsp_rpi3', 'bsp_rpi4'), ('io_test', 'block_test', 'fs_test')):
+    def test_service_images_have_no_unexpected_diagnostics(self):
+        for board, feature in itertools.product(('bsp_rpi3', 'bsp_rpi4'), ('io_test', 'block_test', 'fs_test', 'ecs_test')):
             with self.subTest(board=board, feature=feature):
                 result = check_kernel(board, feature)
                 self.assertEqual(result.returncode, 0, result.stderr + result.stdout)
@@ -49,6 +50,25 @@ class BoardSelection(unittest.TestCase):
                             if event['reason'] == 'compiler-message'
                             and event['message']['level'] in ('warning', 'error')]
                 self.assertEqual(messages, [])
+
+    def test_ecs_requests_cross_cores_but_world_cannot(self):
+        # Reuse the host crate so the type checks use the real dispatcher and stores.
+        tests = Path(__file__).resolve().parent
+        source = (tests / 'unit.rs').read_text()
+        for value, bound, expected in [('Request', 'Send', []), ("World<'static>", 'Send', ['E0277']),
+                                       ("World<'static>", 'Sync', ['E0277'])]:
+            with self.subTest(value=value, bound=bound), tempfile.TemporaryDirectory() as output:
+                probe = f'\n#[test] fn probe() {{ fn require<T: {bound}>() {{}} require::<ecs::{value}>(); }}'
+                result = subprocess.run(
+                    ['rustc', '--edition=2024', '--test', '--emit=metadata', '--error-format=json',
+                     '-D', 'warnings', '--out-dir', output, '-'], cwd=tests, input=source + probe,
+                    capture_output=True, text=True, timeout=60, check=False)
+                errors = [event for event in map(json.loads, result.stderr.splitlines())
+                          if event['level'] in ('warning', 'error') and event['spans']]
+                self.assertEqual([e['code']['code'] for e in errors], expected, result.stderr)
+                self.assertEqual(result.returncode == 0, not expected, result.stderr)
+                if expected:
+                    self.assertIn(bound, errors[0]['rendered'])
 
     def test_kernel_dependency_budget(self):
         for board in ('bsp_rpi3', 'bsp_rpi4'):

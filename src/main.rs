@@ -21,6 +21,7 @@ mod common;
 mod console;
 mod cpu;
 mod driver;
+pub mod ecs;
 mod exception;
 pub mod fs;
 mod interrupt;

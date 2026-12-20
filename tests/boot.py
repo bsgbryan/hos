@@ -132,6 +132,16 @@ with tempfile.TemporaryDirectory() as trace_dir, subprocess.Popen(
             expect(b'^!')
             if pending or select.select([vm.stdout], [], [], 0.02)[0]:
                 raise RuntimeError('Unexpected output after TX recovery')
+        elif mode == 'ecs':
+            expect(b'HOS ready: UART echo\n')
+            expect(b'ECS: deferred replacement, stale ID and full queue verified\n')
+            expect(rb'ECS: 399 ticks, 19152 matches, 2396 turns, [1-9][0-9]* counter ticks\n')
+            if vm.stdin is None:
+                raise RuntimeError('QEMU stdin pipe is unavailable')
+            time.sleep(0.02)
+            vm.stdin.write(b'E')
+            vm.stdin.flush()
+            expect(b'^E')
         elif mode == 'channels':
             expect(b'HOS ready: UART echo\n')
             expect(b'Channels: FIFO and full-queue ownership verified')
@@ -220,7 +230,7 @@ with tempfile.TemporaryDirectory() as trace_dir, subprocess.Popen(
             if fixture.read() != b'\x5a' * 512:
                 raise RuntimeError('Last sector changed after rejected write')
     media.cleanup()
-    if mode in ('normal', 'timers', 'scheduler', 'smp', 'channels', 'io', 'block', 'sdhc', 'no_media'):
+    if mode in ('normal', 'timers', 'scheduler', 'smp', 'channels', 'io', 'block', 'sdhc', 'no_media', 'ecs'):
         trace = (Path(trace_dir) / 'qemu.log').read_bytes()
         if not re.search(rb'\bwfi\b', trace):
             raise RuntimeError('No WFI in the executed instruction blocks')
@@ -232,7 +242,7 @@ with tempfile.TemporaryDirectory() as trace_dir, subprocess.Popen(
             expected = {2} if mode == 'smp' else {0}
             if mode == 'io' and core == 2:
                 expected = {1}
-            if mode in ('block', 'sdhc', 'no_media'):
+            if mode in ('block', 'sdhc', 'no_media', 'ecs'):
                 expected = {1}
             if mode == 'channels':
                 # Core 1 can still be finishing its frame callback when the next job arrives.
@@ -241,6 +251,8 @@ with tempfile.TemporaryDirectory() as trace_dir, subprocess.Popen(
                 raise RuntimeError(f'Expected {expected} IPIs on CPU {core}, got {count}')
         if mode in ('block', 'sdhc', 'no_media') and not 1 <= irqs <= 769:
             raise RuntimeError(f'Unexpected storage wake count: {irqs}')
+        if mode == 'ecs' and not 1 <= irqs <= 385:
+            raise RuntimeError(f'Unexpected ECS wake count: {irqs}')
         if mode == 'io' and irqs != 21:
             raise RuntimeError(f'Expected 18 TX, one timer, one remote submission and one RX IRQ, got {irqs}')
         if mode == 'channels' and not 2 <= irqs <= 1538:

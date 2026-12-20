@@ -1,6 +1,6 @@
 // SPDX-License-Identifier: MIT OR Apache-2.0
 
-//! Boot-core interrupt controllers and targeted worker IPIs.
+//! Boot-core interrupt controllers and targeted boot and worker IPIs.
 
 use crate::interrupt::InterruptController;
 
@@ -35,6 +35,10 @@ pub(crate) fn enable_worker(core: usize) { Controller(Mmio).enable_worker(core);
 
 #[cfg(not(test))]
 pub(crate) fn send_ipi(core: usize) { Controller(Mmio).send_ipi(core); }
+
+/// Wake core 0 after publishing READY. Dispatch only acknowledges the notification.
+#[cfg(not(test))]
+pub(crate) fn notify_boot() { Controller(Mmio).notify_boot(); }
 
 #[cfg(not(test))]
 pub(crate) fn handle_worker_irq(core: usize) -> Result<(), u32> {
@@ -74,6 +78,10 @@ pub(super) mod bcm {
     pub(crate) fn enable_worker(&self, core: usize) {
       check_worker(core);
       self.0.write(CORE0_TIMER_CONTROL + 4 * core, 0);
+      self.enable_mailbox(core);
+    }
+
+    fn enable_mailbox(&self, core: usize) {
       self.0.write(CORE0_MAILBOX0_CLEAR + 16 * core, u32::MAX);
       self.0.sync();
       self.0.write(CORE0_MAILBOX_CONTROL + 4 * core, 1);
@@ -85,9 +93,11 @@ pub(super) mod bcm {
       notify(&self.0, CORE0_MAILBOX0_SET + 16 * core, 1);
     }
 
-    pub(crate) fn handle_worker_irq(&self, core: usize) -> Result<(), u32> {
-      check_worker(core);
-      let local = self.0.read(CORE0_IRQ_SOURCE + 4 * core);
+    pub(crate) fn notify_boot(&self) {
+      notify(&self.0, CORE0_MAILBOX0_SET, 1);
+    }
+
+    fn acknowledge_mailbox(&self, core: usize, local: u32) {
       if local & MAILBOX0_IRQ != 0 {
         let clear = CORE0_MAILBOX0_CLEAR + 16 * core;
         let pending = self.0.read(clear);
@@ -95,6 +105,12 @@ pub(super) mod bcm {
         self.0.write(clear, pending);
         self.0.sync();
       }
+    }
+
+    pub(crate) fn handle_worker_irq(&self, core: usize) -> Result<(), u32> {
+      check_worker(core);
+      let local = self.0.read(CORE0_IRQ_SOURCE + 4 * core);
+      self.acknowledge_mailbox(core, local);
       let unknown = local & !MAILBOX0_IRQ;
       if unknown != 0 { return Err(unknown); }
       Ok(())
@@ -108,6 +124,7 @@ pub(super) mod bcm {
       self.0.write(BASE + 0x20, u32::MAX);
       self.0.write(BASE + 0x24, 0xff);
       self.0.sync();
+      self.enable_mailbox(0);
       // Route only the non-secure EL1 physical timer to core 0 as an IRQ.
       self.0.write(CORE0_TIMER_CONTROL, CNTPNSIRQ);
       self.0.write(GPU_ROUTING, self.0.read(GPU_ROUTING) & !3);
@@ -118,7 +135,9 @@ pub(super) mod bcm {
 
     fn dispatch(&self, uart: impl FnOnce(), timer: impl FnOnce()) -> Result<(), u32> {
       let local = self.0.read(CORE0_IRQ_SOURCE);
-      let unknown = local & !(GPU_IRQ | CNTPNSIRQ);
+      self.acknowledge_mailbox(0, local);
+      if local == MAILBOX0_IRQ { return Ok(()); } // Mailbox clear is already synchronized.
+      let unknown = local & !(GPU_IRQ | CNTPNSIRQ | MAILBOX0_IRQ);
       if unknown != 0 { return Err(unknown); }
       // Both level sources may be asserted in the same snapshot.
       if local & CNTPNSIRQ != 0 { timer(); }
@@ -165,17 +184,28 @@ pub(super) mod gic {
       io.sync();
       // Only banked distributor registers: SGIs are permanently enabled.
       io.write(DIST + 0x180, 0xffff_0000); // disable inherited PPIs
-      io.write(DIST + 0xf10, 0xff << IPI_SHIFT); // CPENDSGIR0: all senders of SGI 1
-      let priorities = io.read(DIST + 0x400);
-      io.write(DIST + 0x400, (priorities & !(0xff << IPI_SHIFT)) | (0x40 << IPI_SHIFT));
+      self.configure_ipi();
       io.write(CPU + 4, 0xff);
       io.sync();
       io.write(CPU, 1);
       io.sync();
     }
 
+    fn configure_ipi(&self) {
+      let io = &self.0;
+      io.write(DIST + 0xf10, 0xff << IPI_SHIFT); // CPENDSGIR0: all senders of SGI 1
+      let priorities = io.read(DIST + 0x400);
+      io.write(DIST + 0x400, (priorities & !(0xff << IPI_SHIFT)) | (0x40 << IPI_SHIFT));
+    }
+
     pub(crate) fn send_ipi(&self, core: usize) {
       check_worker(core);
+      self.send_sgi(core);
+    }
+
+    pub(crate) fn notify_boot(&self) { self.send_sgi(0); }
+
+    fn send_sgi(&self, core: usize) {
       notify(&self.0, DIST + 0xf00, (1 << (16 + core)) | IPI);
     }
 
@@ -206,6 +236,7 @@ pub(super) mod gic {
       for bank in 0..=(io.read(DIST + 4) & 31) as usize {
         io.write(DIST + 0x180 + bank * 4, u32::MAX);
       }
+      self.configure_ipi();
       io.write(DIST + 0x280, 1 << CNTPNSIRQ);
       io.write(DIST + 0x280 + BANK, BIT); // clear stale pending state
       let config = DIST + 0xc00 + (UART / 16) * 4;
@@ -229,7 +260,7 @@ pub(super) mod gic {
       self.service(|id| {
         if id == CNTPNSIRQ as u32 { timer(); }
         else if id == UART as u32 { uart(); }
-        else { return Err(id); }
+        else if id != IPI { return Err(id); }
         Ok(())
       })
     }

@@ -15,6 +15,13 @@ impl ReadySet {
     if bits != 0 { self.0.fetch_or(bits, Ordering::Release); }
   }
 
+  /// Publish before the doorbell. A still-pending bit already guarantees a
+  /// turn or an outstanding notification, even across a concurrent snapshot.
+  pub fn publish_and_notify(&self, bit: u64, notify: impl FnOnce()) {
+    debug_assert!(bit.is_power_of_two());
+    if self.0.fetch_or(bit, Ordering::Release) & bit == 0 { notify(); }
+  }
+
   fn take(&self) -> Option<u64> {
     let bits = self.0.swap(0, Ordering::Acquire);
     (bits != 0).then_some(bits)

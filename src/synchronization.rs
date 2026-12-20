@@ -52,18 +52,27 @@ pub struct SpinLock<T>(BootLock<T>);
 
 impl<T> SpinLock<T> {
   pub const fn new(data: T) -> Self { Self(BootLock::new(data)) }
+
+  /// Report whether another owner held the lock on the first attempt.
+  pub(crate) fn lock_observed<R>(&self, f: impl FnOnce(&mut T, bool) -> R) -> R {
+    let flag = &self.0.borrowed;
+    let contended = flag.compare_exchange(false, true, Ordering::Acquire, Ordering::Relaxed).is_err();
+    if contended {
+      loop {
+        while flag.load(Ordering::Relaxed) { core::hint::spin_loop(); }
+        if flag.compare_exchange_weak(false, true, Ordering::Acquire, Ordering::Relaxed).is_ok() { break; }
+      }
+    }
+    let _release = Release(flag);
+    // SAFETY: successful acquire owns the cell until the callback returns.
+    f(unsafe { &mut *self.0.data.get() }, contended)
+  }
 }
 
 impl<T> interface::Mutex for SpinLock<T> {
   type Data = T;
 
   fn lock<R>(&self, f: impl FnOnce(&mut T) -> R) -> R {
-    let flag = &self.0.borrowed;
-    while flag.compare_exchange_weak(false, true, Ordering::Acquire, Ordering::Relaxed).is_err() {
-      while flag.load(Ordering::Relaxed) { core::hint::spin_loop(); }
-    }
-    let _release = Release(flag);
-    // SAFETY: successful acquire owns the cell until the callback returns.
-    f(unsafe { &mut *self.0.data.get() })
+    self.lock_observed(|value, _| f(value))
   }
 }

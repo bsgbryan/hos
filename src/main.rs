@@ -13,6 +13,7 @@
 #![no_std]
 
 mod bsp;
+pub mod channel;
 mod common;
 mod console;
 mod cpu;

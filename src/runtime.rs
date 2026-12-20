@@ -3,6 +3,9 @@
 //! Statically composed, boot-core cooperative runtime.
 
 mod scheduler;
+pub(crate) mod completion;
+#[cfg(feature = "channel_test")]
+mod channel_test;
 mod echo;
 #[cfg(feature = "scheduler_test")]
 mod self_test;
@@ -47,12 +50,19 @@ pub fn run(uart: &'static dyn All) -> ! {
   );
   let budget = u64::from(clock.frequency().get()).div_ceil(1000); // 1 ms
 
+  let mut completions = completion::task();
+  #[cfg(feature = "channel_test")]
+  channel_test::start();
+
   #[cfg(feature = "scheduler_test")]
-  self_test::run(&mut echo, budget);
+  self_test::run(&mut echo, &mut completions, budget);
 
   #[cfg(not(feature = "scheduler_test"))]
   {
-    let mut scheduler = Scheduler::new(&READY, clock, [Task::new(budget, &mut echo)]);
+    let mut scheduler = Scheduler::new(&READY, clock, [
+      Task::new(budget, &mut echo),
+      Task::new(budget, &mut completions),
+    ]);
     crate::info!("HOS ready: UART echo");
     loop { dispatch(&mut scheduler); }
   }

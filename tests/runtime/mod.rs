@@ -229,3 +229,89 @@ fn tx_backpressure_retains_one_byte_without_reordering_or_spinning() {
   assert_eq!(echo.step(|| input.next(), |c| { output.push(c); true }, || unreachable!()), Step::Wait);
   assert_eq!(output, "abc");
 }
+
+#[test]
+fn remote_ready_bit_coalesces_until_snapshot_even_with_other_local_work() {
+  let (ready, core, clock) = (ReadySet::new(), Core::default(), TestClock::default());
+  let rings = Cell::new(0);
+  let notify = || ready.publish_and_notify(2, || rings.set(rings.get() + 1));
+  let turns = Cell::new(0);
+  let mut local = || Step::Wait;
+  let mut completions = || {
+    turns.set(turns.get() + 1);
+    if turns.get() == 1 { notify(); notify(); }
+    Step::Wait
+  };
+  let mut scheduler = Scheduler::new(&ready, &clock, [Task::new(1, &mut local), Task::new(1, &mut completions)]);
+  ready.publish(1);
+  notify();
+  notify();
+  assert_eq!(rings.get(), 1);
+  scheduler.round(&core).unwrap();
+  assert_eq!(rings.get(), 2);
+  scheduler.round(&core).unwrap();
+  assert_eq!(turns.get(), 2);
+  assert_eq!(scheduler.tasks[0].stats.runs, 1);
+  assert_eq!(core.waits.get(), 0);
+}
+
+#[test]
+fn message_ownership_and_bounded_completion_turns_survive_uart_interleaving() {
+  use crate::channel::{Mpsc, Spsc};
+  let (ready, core, clock) = (ReadySet::new(), Core::default(), TestClock::default());
+  let outgoing = Spsc::<_, 1>::new();
+  let incoming = Mpsc::<_, 9>::new();
+  let mut rx = incoming.receiver().unwrap();
+  let data = Box::new(123);
+  let address = std::ptr::from_ref(&*data);
+  outgoing.producer().unwrap().try_send(data).unwrap();
+  let owned = outgoing.receiver().unwrap().try_recv().unwrap();
+  let publish = || ready.publish_and_notify(2, || {});
+  incoming.send_and_notify(owned, publish).unwrap();
+  for n in 1..9 { incoming.send_and_notify(Box::new(n), publish).unwrap(); }
+  let seen = RefCell::new(Vec::new());
+  let mut uart = || { seen.borrow_mut().push(999); Step::Wait };
+  let mut handler = || {
+    if rx.drain_turn(8, |value| {
+      if *value == 123 { assert_eq!(std::ptr::from_ref(&*value), address); }
+      seen.borrow_mut().push(*value);
+    }) { Step::Yield } else { Step::Wait }
+  };
+  let mut scheduler = Scheduler::new(&ready, &clock, [Task::new(1, &mut uart), Task::new(1, &mut handler)]);
+  scheduler.round(&core).unwrap();
+  assert_eq!(incoming.stats().current, 1);
+  ready.publish(1);
+  scheduler.round(&core).unwrap();
+  assert_eq!(*seen.borrow(), [123, 1, 2, 3, 4, 5, 6, 7, 999, 8]);
+  assert_eq!(incoming.stats().current, 0);
+}
+
+#[test]
+fn delayed_doorbell_after_drain_is_harmless_and_next_remote_post_wakes_again() {
+  use crate::channel::Mpsc;
+  let (ready, cpu, clock) = (ReadySet::new(), Core::default(), TestClock::default());
+  let queue = Mpsc::<usize, 1>::new();
+  let mut rx = queue.receiver().unwrap();
+  let rings = Cell::new(0);
+  let publish = || ready.publish_and_notify(1, || rings.set(rings.get() + 1));
+  let seen = RefCell::new(Vec::new());
+  let mut task = || {
+    assert!(!rx.drain_turn(1, |n| seen.borrow_mut().push(n)));
+    Step::Wait
+  };
+  let mut scheduler = Scheduler::new(&ready, &clock, [Task::new(1, &mut task)]);
+  // Simulate an earlier turn already scheduled when the producer releases the
+  // queue lock but has not yet published its own notification.
+  ready.publish(1);
+  queue.send_and_notify(10, || {
+    scheduler.round(&cpu).unwrap();
+    assert_eq!(queue.stats().current, 0);
+    publish();
+  }).unwrap();
+  scheduler.round(&cpu).unwrap();
+  assert_eq!(*seen.borrow(), [10]);
+  queue.send_and_notify(11, publish).unwrap();
+  scheduler.round(&cpu).unwrap();
+  assert_eq!(*seen.borrow(), [10, 11]);
+  assert_eq!(rings.get(), 2);
+}

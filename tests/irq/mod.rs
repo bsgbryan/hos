@@ -181,13 +181,15 @@ impl Registers for Bus {
 }
 
 #[test]
-fn bcm_routes_uart_and_physical_timer_to_the_boot_core() {
+fn bcm_clears_and_enables_boot_mailbox_zero_and_routes_uart_and_physical_timer() {
   let ctl = Bcm(Bus::default());
   ctl.0.values.borrow_mut().insert(0x4000_000c, 0xf);
   ctl.enable_sources();
   assert_eq!(ctl.0.ops.take(), [
     Write(0x3f00_b21c, u32::MAX), Write(0x3f00_b220, u32::MAX), Write(0x3f00_b224, 0xff),
-    Sync, Write(0x4000_0040, 2), Read(0x4000_000c), Write(0x4000_000c, 0xc), Sync, Write(0x3f00_b214, 1 << 25), Sync,
+    Sync, Write(0x4000_00c0, u32::MAX), Sync, Write(0x4000_0050, 1), Sync,
+    Write(0x4000_0040, 2), Read(0x4000_000c), Write(0x4000_000c, 0xc), Sync,
+    Write(0x3f00_b214, 1 << 25), Sync,
   ]);
 }
 
@@ -213,12 +215,15 @@ fn gic_programs_spi_121_level_priority_and_cpu_without_changing_neighbors() {
   let ctl = Gic(Bus::default());
   ctl.0.values.borrow_mut().extend([
     (0xff84_141c, 0xabcd_1234), (0xff84_1004, 6), (0xff84_1c24, u32::MAX),
-    (0xff84_1498, 0xaabb_ccdd), (0xff84_1898, 0x1122_3344),
+    (0xff84_1498, 0xaabb_ccdd), (0xff84_1898, 0x1122_3344), (0xff84_1400, 0xabcd_ff12),
   ]);
   ctl.enable_sources();
   let regs = ctl.0.values.borrow();
   for bank in 0..7 { assert_eq!(regs[&(0xff84_1180 + bank * 4)], u32::MAX); }
   assert!(!regs.contains_key(&0xff84_119c));
+  assert_eq!(regs[&0xff84_1f10], 0xff00);
+  assert_eq!(regs[&0xff84_1400], 0xabcd_4012);
+  assert!(!regs.contains_key(&0xff84_1800));
   assert_eq!(regs[&0xff84_1280], 1 << 30);
   assert_eq!(regs[&0xff84_1100], 1 << 30);
   assert_eq!(regs[&0xff84_141c], 0xab40_1234);

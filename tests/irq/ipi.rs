@@ -1,6 +1,58 @@
 // SPDX-License-Identifier: MIT OR Apache-2.0
 
-use super::{Bcm, Bus, Gic, Op::*, AssertUnwindSafe};
+use super::{AssertUnwindSafe, Bcm, Bus, Gic, InterruptController, Op::*};
+
+#[test]
+fn boot_notifications_are_ordered_and_target_only_core_zero() {
+  let bcm = Bcm(Bus::default());
+  bcm.notify_boot();
+  assert_eq!(bcm.0.ops.take(), [Sync, Write(0x4000_0080, 1), Sync]);
+  let gic = Gic(Bus::default());
+  gic.notify_boot();
+  assert_eq!(gic.0.ops.take(), [Sync, Write(0xff84_1f00, 0x0001_0001), Sync]);
+}
+
+#[test]
+fn bcm_boot_acknowledges_only_observed_bits_even_with_unknown_local_sources() {
+  let ctl = Bcm(Bus::default());
+  for (local, bits, result) in [(0x10, 1, Ok(())), (0x10, 0, Ok(())), (0x34, 0x8000_0001, Err(0x24))] {
+    ctl.0.values.borrow_mut().extend([(0x4000_0060, local), (0x4000_00c0, bits)]);
+    assert_eq!(ctl.dispatch(|| unreachable!(), || unreachable!()), result);
+    assert_eq!(ctl.0.ops.take(), [
+      Read(0x4000_0060), Read(0x4000_00c0), Sync, Write(0x4000_00c0, bits), Sync,
+    ]);
+  }
+}
+
+#[test]
+fn bcm_boot_acknowledges_mailbox_and_services_both_level_sources_in_one_snapshot() {
+  let ctl = Bcm(Bus::default());
+  ctl.0.values.borrow_mut().extend([
+    (0x4000_0060, 0x112), (0x4000_00c0, 1), (0x3f00_b208, 1 << 25),
+  ]);
+  ctl.dispatch(|| ctl.0.ops.borrow_mut().push(Uart), || ctl.0.ops.borrow_mut().push(Timer)).unwrap();
+  assert_eq!(ctl.0.ops.take(), [
+    Read(0x4000_0060), Read(0x4000_00c0), Sync, Write(0x4000_00c0, 1), Sync,
+    Timer, Sync, Read(0x3f00_b208), Sync, Uart, Sync,
+  ]);
+}
+
+#[test]
+fn gic_boot_completes_each_sgi_with_sender_intact_between_device_irqs() {
+  let ctl = Gic(Bus::default());
+  for token in [0x401, 30, 0x801, 0xc01, 153, 1] {
+    ctl.0.values.borrow_mut().insert(0xff84_200c, token);
+    ctl.dispatch(|| ctl.0.ops.borrow_mut().push(Uart), || ctl.0.ops.borrow_mut().push(Timer)).unwrap();
+    let mut expected = vec![Read(0xff84_200c)];
+    match token {
+      30 => expected.push(Timer),
+      153 => expected.push(Uart),
+      _ => (),
+    }
+    expected.extend([Sync, Write(0xff84_2010, token), Sync]);
+    assert_eq!(ctl.0.ops.take(), expected);
+  }
+}
 
 #[test]
 fn bcm_enables_only_the_workers_mailbox_zero_after_clearing_stale_bits() {

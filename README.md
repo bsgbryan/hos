@@ -28,6 +28,50 @@ smp::submit(2, process_chunk, 7)?; // eight turns pinned to core 2
 
 Only an idle-to-runnable transition sends a targeted interrupt: local mailbox 0 on Pi 3, GICv2 SGI 1 on Pi 4. A worker masks IRQs across its final queue check and `WFI`; the queue lock is released before sleeping. A pending IPI wakes it even in this window. There is no periodic tick or broadcast on the work path. Shared frame allocation and each queue use separate acquire/release spinlocks. Keep critical sections short and never block while holding one.
 
+## Inter-core communication
+
+Use `channel::Spsc<T, N>` for one producer and one consumer, or `channel::Mpsc<T, N>` when several cores send to one consumer. Both are inline FIFOs with `N` usable slots (`N > 0`), suitable for `static` storage. Messages move by value. For a large buffer, send its `memory::Frame` lease rather than copying its contents. The sender must stop using the frame address once ownership transfers.
+
+| Channel | Send | Receive | Synchronization |
+| --- | --- | --- | --- |
+| `Spsc` | `queue.producer()` leases one sender | `queue.receiver()` leases one receiver | Lock-free slot transfers, acquire/release atomics |
+| `Mpsc` | Share `&queue` among producers | `queue.receiver()` leases one receiver | Per-queue spinlock with local IRQs masked; no waiting for free space |
+
+`producer()` and `receiver()` return `None` when that endpoint is already leased. Dropping a lease permits reacquisition without flushing messages. Forgetting it permanently reserves the endpoint. `try_send(value)` returns `Err(value)` unchanged on overflow; `try_recv()` returns `None` on empty. There is no disconnection signal. Only `Send` payloads may cross cores. The generic channels carry data, not wakeups: schedule the consumer separately or use a completion for automatic delivery to core 0.
+
+```rust
+use crate::{channel::Spsc, memory::Frame};
+
+static FRAMES: Spsc<Frame, 4> = Spsc::new();
+
+fn hand_off(frame: Frame) -> Result<(), Frame> {
+  let Some(mut tx) = FRAMES.producer() else { return Err(frame) };
+  tx.try_send(frame)
+}
+
+fn take_frame() -> Option<Frame> {
+  FRAMES.receiver()?.try_recv()
+}
+```
+
+**Worker completions.** `channel::post` queues `Completion::Value(fn(usize), usize)` or `Completion::Frame(fn(Frame), Frame)` for the boot-core scheduler. On failure it returns the complete message. For example, a worker can retry a result on its next cooperative turn rather than busy-waiting:
+
+```rust
+use crate::channel::{Completion, post};
+
+fn report_on_boot(value: usize) {
+  crate::info!("Worker result: {}", value);
+}
+
+fn return_result(_core: usize, value: usize) -> Option<usize> {
+  post(Completion::Value(report_on_boot, value)).err().map(|_| value)
+}
+```
+
+The 16-slot completion queue publishes the ready bit on an empty-to-nonempty transition. A remote producer sends a core-0 mailbox interrupt (Pi 3) or SGI (Pi 4) only when the bit was not already pending. Local posts need no interrupt. The IRQ acknowledges the doorbell; it never invokes a user callback. Core 0 runs up to eight callbacks per turn with IRQs enabled and no queue lock held, then yields if more remain. Keep callbacks bounded. A delayed notification may cause an empty turn, not duplicate delivery.
+
+`queue.stats()` and `channel::completion_stats()` expose capacity, current and peak occupancy, successful sends and receives, full-queue rejections and contended send attempts. Counts saturate; measure throughput by comparing snapshots over a counter interval. SPSC fields are sampled independently during traffic and contention is always zero. MPSC snapshots are consistent under the lock. Ordering across different producers follows successful enqueue order, not submission time.
+
 ## Memory management
 
 HOS preserves the firmware handoff in `x0` and reads it before enabling translation. The first 64 KiB page is then unmapped as a null and downward stack guard. The boot stack spans `0x10000..0x80000` (448 KiB); code starts at `0x80000`. EL1 checks both read and write translation faults at the guard, as well as live stack, code, BSS and device mappings. A guard cannot catch a stack pointer that skips over it or guarantee a usable exception stack after overflow.
@@ -50,7 +94,7 @@ Pools and arenas are local, not `Sync`. Frame operations mask local IRQs on the 
 
 ## Cooperative tasks
 
-`src/runtime.rs` registers a fixed array of 1–64 tasks on core 0. Each index is a permanent ID in a 64-bit ready bitmap; bit 0 belongs to the console. Each callback captures its own state and uses the shared kernel stack. No task heap, thread stack or periodic scheduler tick is required.
+`src/runtime.rs` registers a fixed array of 1–64 tasks on core 0. Each index is a permanent ID in a 64-bit ready bitmap; bit 0 belongs to the console and bit 1 to completions. Each callback captures its own state and uses the shared kernel stack. No task heap, thread stack or periodic scheduler tick is required.
 
 Publish the corresponding bit in `READY` to start a task or notify it from an interrupt. Repeated notifications coalesce, so store actual data in a queue. The dispatcher takes one snapshot and runs each selected task once in index order, with IRQs enabled. New notifications and yields go into the next snapshot. Only the empty check and `WFI` need to be atomic with respect to local IRQs.
 
@@ -60,7 +104,7 @@ Return one of the following from each bounded callback:
 - `Step::Yield` — run again next round, after other tasks in this round.
 - `Step::SleepUntil(at)` — wake at an absolute counter deadline or on an earlier external notification. Starting the next turn drops the previous alarm. An already elapsed deadline schedules the next round without sleeping.
 
-For example, to add a second task inside `runtime::run`, initialize its state and register it alongside the echo task before dispatching:
+For example, to add another task inside `runtime::run`, register it after echo and completions:
 
 ```rust
 let mut remaining = 3;
@@ -70,9 +114,10 @@ let mut worker = || {
 };
 let mut scheduler = Scheduler::new(&READY, clock, [
   Task::new(budget, &mut echo),
+  Task::new(budget, &mut completions),
   Task::new(budget, &mut worker),
 ]);
-READY.publish(1 << 1);
+READY.publish(1 << 2);
 loop { dispatch(&mut scheduler); }
 ```
 
@@ -125,10 +170,11 @@ Use nightly Rust with `aarch64-unknown-none-softfloat`, `llvm-tools-preview`, an
 make test_unit         # Host Rust tests only
 make test_diagnostics  # Cargo BSP selection checks, no QEMU required
 make test_timers       # Separate one-shot timer image (default Pi 3; BSP=rpi4 for Pi 4)
-make test_scheduler    # Three cooperative tasks, UART and shared timer wakeups
+make test_scheduler    # Cooperative tasks, UART and shared timer wakeups
 make test_memory       # Synthetic FDT and unsupported-handoff boots
 make test_smp          # Concurrent frame ownership, cooperative yields and targeted IPIs
-make test BSP=rpi3     # Host tests, BSP checks, boot, exceptions, timers, scheduler, memory and SMP
+make test_channels     # Frame round trip, completion wakeups and three-producer stress
+make test BSP=rpi3     # Host tests, BSP checks and all eight QEMU scenarios
 make test BSP=rpi4     # Same checks for the Pi 4
 ```
 
@@ -143,6 +189,8 @@ make test BSP=rpi4     # Same checks for the Pi 4
 `make test_memory` uses a separate image under `target/memory-test/`. A two-byte `no-map` reservation crosses a frame boundary. The test probes both invalid translations, their mapped neighbors and the DTB, writes and reads both ends of an owned frame, checks reuse and exercises pool and arena allocation. A second boot adds an unsupported ATAG after a valid memory record and verifies zero capacity, an unmapped first unused page and continued UART readiness.
 
 `make test_smp` builds under `target/smp-test/`. Three workers simultaneously hold distinct frame leases, reject timer registration, release their frames and resume yielded work. After an idle interval, a relay runs on cores 1, 2 and 3 in order. The test checks exactly two IRQs per worker, one timer and one UART IRQ on core 0, and live serial echo. Normal, timer and scheduler tests reject unexpected worker IRQs. All boot scenarios require the full online mask and verified stack guards.
+
+`make test_channels` builds a separate image under `target/channel-test/`. It fills the completion queue, recovers a rejected frame, moves it to core 1 through SPSC and returns it to core 0 via a completion. The worker writes a pattern before transfer. Core 0 checks the address, data and allocator counts, then verifies 512 ordered results from each worker. The harness withholds UART input until those callbacks finish, checks IRQ counts and verifies echo afterward. Host stress tests also exercise 200,000 SPSC transfers and 40,000 concurrent MPSC sends.
 
 `Kernel init` measures elapsed architectural counter time from just after vector setup through MMU, driver and boot checks, before diagnostic output. It excludes firmware, assembly startup and serial printing. QEMU timings are not hardware benchmarks. Discovery uses firmware reports, not a physical RAM test or a measurement of worst-case stack usage.
 

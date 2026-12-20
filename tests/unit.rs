@@ -3,6 +3,8 @@
 
 #[path = "../src/interrupt.rs"]
 mod interrupt;
+#[path = "../src/channel.rs"]
+mod channel;
 #[path = "../src/memory/arena.rs"]
 mod arena;
 #[path = "../src/memory/pool.rs"]

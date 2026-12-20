@@ -7,7 +7,7 @@
 pub mod cpu;
 pub mod driver;
 mod interrupt;
-pub(crate) use interrupt::{enable_worker, handle_worker_irq, send_ipi};
+pub(crate) use interrupt::{enable_worker, handle_worker_irq, notify_boot, send_ipi};
 pub mod memory;
 
 /// Board identification

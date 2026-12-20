@@ -243,7 +243,7 @@ Use GNU Make (including macOS 3.81), the Rust tools above and Python 3.9+ on mac
 
 # Licensing and contributions
 
-HOS uses [MIT](LICENSE-MIT) or [Apache-2.0](LICENSE-APACHE). Read the [licensing boundaries](LICENSING.md) and [contribution policy](CONTRIBUTING.md) before submitting work.
+The current HOS kernel remains available under [MIT](LICENSE-MIT) or [Apache-2.0](LICENSE-APACHE), including for commercial use. The noncommercial policy is for separately approved future components only. Read the [licensing boundaries](LICENSING.md) and [contribution policy](CONTRIBUTING.md) before submitting work.
 
 # Credit
 

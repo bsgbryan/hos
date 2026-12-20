@@ -8,6 +8,8 @@ Explain why you recommend a design, what alternatives you considered, and how yo
 
 Follow [the contribution policy](CONTRIBUTING.md). Credit people at the point of use, keep upstream notices, and distinguish human decisions, AI assistance and verified results.
 
+Check [licensing boundaries](LICENSING.md) before adding a component. Preserve existing grants. For new standalone work, resolve provenance and approval before assigning a license. Never infer ownership from a rewrite or an AI-generated patch.
+
 ## What we're building
 
 HOS is an experimental gaming operating system built from scratch in Rust. The [project wiki](https://github.com/bsgbryan/hos/wiki) describes the vision:

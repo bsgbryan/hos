@@ -1,6 +1,8 @@
 // SPDX-License-Identifier: MIT OR Apache-2.0
 //
+// Copyright (c) 2020-2023 Andre Richter <andre.o.richter@gmail.com>
 // Copyright (c) 2025 Bryan Maynard <bsgbryan@gmail.com>
+// Modified for HOS; based on Rust Raspberry Pi OS Tutorials.
 
 //! Memory Management Unit
 //! In order to decouple the `BSP` and `arch` parts of the MMU code,

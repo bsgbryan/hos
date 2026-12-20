@@ -1,4 +1,6 @@
 // SPDX-License-Identifier: MIT OR Apache-2.0
+// Copyright (c) 2018-2023 Andre Richter <andre.o.richter@gmail.com>
+// Modified for HOS; based on Rust Raspberry Pi OS Tutorials.
 
 //! Bounded kernel storage and ownership of identity-mapped physical frames.
 

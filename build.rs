@@ -1,3 +1,5 @@
+// SPDX-License-Identifier: MIT OR Apache-2.0
+// Adapted for HOS from Rust Raspberry Pi OS Tutorials by Andre Richter and contributors.
 use std::{env, fs, process};
 
 // Reject invalid board selections before compiling the board-dependent kernel modules.

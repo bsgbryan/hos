@@ -2,7 +2,7 @@
 
 # SPDX-License-Identifier: MIT OR Apache-2.0
 #
-# Copyright (c) 2025 Bryan Maynard <bsgbryan@gmail.com>
+# Copyright (c) 2021-2023 Andre Richter <andre.o.richter@gmail.com>
 
 require_relative 'console_io_test'
 

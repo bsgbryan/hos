@@ -1,6 +1,8 @@
 // SPDX-License-Identifier: MIT OR Apache-2.0
 //
+// Copyright (c) 2018-2022 Andre Richter <andre.o.richter@gmail.com>
 // Copyright (c) 2025 Bryan Maynard <bsgbryan@gmail.com>
+// Modified for HOS; based on Rust Raspberry Pi OS Tutorials.
 
 /// Call the function provided by the `\handler` parameter after saving the exception context
 /// Provide the context as the first parameter to `\handler`

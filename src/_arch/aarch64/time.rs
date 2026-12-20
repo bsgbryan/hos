@@ -1,5 +1,7 @@
 // SPDX-License-Identifier: MIT OR Apache-2.0
+// Copyright (c) 2018-2023 Andre Richter <andre.o.richter@gmail.com>
 // Copyright (c) 2025 Bryan Maynard <bsgbryan@gmail.com>
+// Modified for HOS; based on Rust Raspberry Pi OS Tutorials.
 
 //! EL1 non-secure physical timer. EL2 grants counter and comparator access at boot.
 

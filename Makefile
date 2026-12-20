@@ -57,7 +57,7 @@ editor_check: editor_kernel editor_host
 editor_kernel:
 	@RUSTFLAGS="$(flags)" cargo check --locked --target $(target) --features bsp_$(BSP) --bin kernel --message-format=json
 editor_host:
-	@RUSTFLAGS="-D warnings -D linker-messages" cargo check --locked --target host-tuple --tests --features bsp_$(BSP) --message-format=json
+	@RUSTFLAGS="-D warnings -D linker-messages" cargo check --locked -p hos-host-tests --target host-tuple --tests --features bsp_$(BSP) --message-format=json
 
 qemu: kernel8.img
 	$(QEMU_BINARY) -M $(machine) -serial stdio -display none -kernel $<
@@ -145,10 +145,14 @@ quest_disk := saves/$(BSP)/quest.img
 display_images := adventure_image graphics_image explorer_image
 $(display_images): mode = $(patsubst %_image,%,$@)
 $(display_images): display_out = target/$(mode)/$(BSP)
+graphics_image: display_args = -p hos --features graphics
+graphics_image: display_bin = kernel
+adventure_image explorer_image: display_args = -p hos-$(mode)
+adventure_image explorer_image: display_bin = hos-$(mode)
 $(display_images):
 	python3 tools/kenney.py --check
-	$(build) --target-dir $(display_out) --features $(mode)
-	$(image) $(display_out)/$(elf) $(display_out)/kernel8.img
+	$(build) --target-dir $(display_out) $(display_args)
+	$(image) $(display_out)/$(target)/release/$(display_bin) $(display_out)/kernel8.img
 	cp assets/kenney_micro-roguelike/License.txt $(display_out)/Kenney-CC0.txt
 
 $(quest_disk):

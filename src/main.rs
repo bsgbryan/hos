@@ -23,10 +23,13 @@ mod cpu;
 #[cfg(any(feature = "graphics", feature = "explorer"))]
 mod display;
 #[cfg(feature = "explorer")]
+#[path = "../apps/explorer/src/explorer.rs"]
 mod explorer;
 #[cfg(feature = "explorer")]
+#[path = "../apps/explorer/src/library.rs"]
 mod library;
 #[cfg(feature = "explorer")]
+#[path = "../apps/explorer/src/reader.rs"]
 mod reader;
 mod driver;
 pub mod ecs;
@@ -37,8 +40,10 @@ mod raster;
 #[cfg(all(feature = "graphics", not(feature = "adventure")))]
 mod graphics;
 #[cfg(feature = "adventure")]
+#[path = "../apps/adventure/src/adventure.rs"]
 mod adventure;
 #[cfg(feature = "adventure")]
+#[path = "../apps/adventure/src/scene.rs"]
 mod scene;
 mod interrupt;
 pub mod io;
@@ -93,7 +98,7 @@ extern "C" fn kernel_init(firmware: usize) -> ! {
   exception::asynchronous::Local.unmask();
   let elapsed = time::time_manager().uptime() - start;
 
-  info!("{} v{}", env!("CARGO_PKG_NAME"), env!("CARGO_PKG_VERSION"));
+  info!("hos v{}", env!("CARGO_PKG_VERSION"));
   info!("Booting on: {}", bsp::board_name());
   info!("Kernel init: {} ns", elapsed.as_nanos());
   info!("Current privilege level: {}", name);

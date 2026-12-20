@@ -16,7 +16,17 @@ compile_error!("Adventure requires exclusive simulation and SD access; disable s
 compile_error!("Explorer requires exclusive console and storage access; disable simulation and conflicting test images.");
 
 fn main() {
-    let script = concat!(env!("CARGO_MANIFEST_DIR"), "/src/bsp/raspberrypi/kernel.ld");
+    // The native harnesses reuse the BSP guards, but never the Pi linker script.
+    if env!("CARGO_PKG_NAME") == "hos-host-tests" {
+        println!("cargo:rerun-if-changed=../build.rs");
+        return;
+    }
+    let root = match env!("CARGO_PKG_NAME") {
+        "hos" => env!("CARGO_MANIFEST_DIR"),
+        "hos-adventure" | "hos-explorer" => concat!(env!("CARGO_MANIFEST_DIR"), "/../.."),
+        other => panic!("Unknown HOS image package: {other}"),
+    };
+    let script = format!("{root}/src/bsp/raspberrypi/kernel.ld");
     println!("cargo:rerun-if-changed={script}");
-    println!("cargo:rustc-link-arg-bin=kernel=--script={script}");
+    println!("cargo:rustc-link-arg-bins=--script={script}");
 }

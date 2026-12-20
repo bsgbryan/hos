@@ -29,13 +29,13 @@ Run `make explorer` for Pi 3 or `make explorer BSP=rpi4` for Pi 4. Type in the l
 | `b` | Cancel the action or return to the parent room | Close the file |
 | `r` | Refresh the directory or retry a failed mount | — |
 
-Each room shows a real directory. The 6×5 grid fits all 30 HOSFS entries. Focus an object to see its case-sensitive name, type and byte size. Paths can span 95 bytes. The [reader](src/reader.rs) copies up to 8 KiB and releases the file before you start paging. It wraps ASCII at 40 columns, shows 16 lines at a time and accepts tabs, LF and CRLF. Other control bytes or non-ASCII data switch the whole file to a hex preview. Try `Pixels.bin` or compare `Maps/Star.txt` and `Maps/star.txt`.
+Each room shows a real directory. The 6×5 grid fits all 30 HOSFS entries. Focus an object to see its case-sensitive name, type and byte size. Paths can span 95 bytes. The [reader](apps/explorer/src/reader.rs) copies up to 8 KiB and releases the file before you start paging. It wraps ASCII at 40 columns, shows 16 lines at a time and accepts tabs, LF and CRLF. Other control bytes or non-ASCII data switch the whole file to a hex preview. Try `Pixels.bin` or compare `Maps/Star.txt` and `Maps/star.txt`.
 
 By default the [demo generator](tools/library_disk.py) creates a sparse 32 MiB image at `target/explorer/<BSP>/library.img` without replacing existing files. It needs hard-link support. To browse an existing raw HOSFS image instead, run `make explorer LIBRARY=/absolute/path/to/library.img`. Keep your own images outside `target/`, which `make clean` removes. `make explorer_image` builds the kernel without creating a disk.
 
-The [browser](src/explorer.rs) permits only mounting, querying space, listing, opening read-only and reading. It never formats invalid media. QEMU's SD model rejects read-only drives, so the interactive command also redirects writes to a temporary snapshot. Refresh checks the mounted service's generation before and after listing and keeps the last complete room if it changes. It does not rescan physical media or support hot swapping.
+The [browser](apps/explorer/src/explorer.rs) permits only mounting, querying space, listing, opening read-only and reading. It never formats invalid media. QEMU's SD model rejects read-only drives, so the interactive command also redirects writes to a temporary snapshot. Refresh checks the mounted service's generation before and after listing and keeps the last complete room if it changes. It does not rescan physical media or support hot swapping.
 
-The [console](src/runtime/explorer.rs) issues one asynchronous request at a time. The [renderer](src/library.rs) writes at most 2,304 physical pixels per scheduler turn and none when settled. `make test_explorer` checks complete QEMU screens and compares disposable images byte for byte, including runs **without** the snapshot so accidental writes cannot hide behind it.
+The [console](src/runtime/explorer.rs) issues one asynchronous request at a time. The [renderer](apps/explorer/src/library.rs) writes at most 2,304 physical pixels per scheduler turn and none when settled. `make test_explorer` checks complete QEMU screens and compares disposable images byte for byte, including runs **without** the snapshot so accidental writes cannot hide behind it.
 
 ## Play the adventure
 
@@ -57,7 +57,7 @@ Each orange thorn tile costs one heart **on entry**. At zero hearts you return t
 
 ### World and rendering budgets
 
-The [world](src/adventure.rs) derives terrain, decoration, objects and collision from the same 64×40 map. The ECS holds player pose, health and inventory; saves store logical values and quest flags, not entity handles. The shared 50 Hz clock consumes at most one action per tick. The [renderer](src/scene.rs) follows the player in four-pixel increments, redraws dirty tiles, and uses bitmap text for hints. The 32×24 viewport can expose partial tiles during scrolling. One turn composes at most a row, draws the overlay, or transfers at most 2,304 physical pixels. A scrolling frame with unchanged HUD transfers 442,368 pixels; a settled paused view transfers none. These are work bounds, not a frame-rate guarantee.
+The [world](apps/adventure/src/adventure.rs) derives terrain, decoration, objects and collision from the same 64×40 map. The ECS holds player pose, health and inventory; saves store logical values and quest flags, not entity handles. The shared 50 Hz clock consumes at most one action per tick. The [renderer](apps/adventure/src/scene.rs) follows the player in four-pixel increments, redraws dirty tiles, and uses bitmap text for hints. The 32×24 viewport can expose partial tiles during scrolling. One turn composes at most a row, draws the overlay, or transfers at most 2,304 physical pixels. A scrolling frame with unchanged HUD transfers 442,368 pixels; a settled paused view transfers none. These are work bounds, not a frame-rate guarantee.
 
 ## How graphics works
 
@@ -83,6 +83,8 @@ The [world](src/adventure.rs) derives terrain, decoration, objects and collision
 
 ## Development and testing
 
+The root Cargo workspace defaults to `hos` (the bare-metal kernel). `hos-host-tests` owns the six existing native test harnesses. `make adventure_image` and `make explorer_image` build `hos-adventure` and `hos-explorer` respectively. These are bootable images, not standalone libraries: each compiles the shared kernel entry point with its application enabled. The root features remain available for compatibility. All four members use the same lockfile, edition and version, with no package dependencies. Build the kernel with `make kernel BSP=rpi3` and run the native member with `RUSTFLAGS="-D warnings -D linker-messages" cargo test --locked -p hos-host-tests --target host-tuple --features bsp_rpi3`. Substitute `rpi4` in both commands for Pi 4. Do not build the entire workspace for one target: native tests need `std`, while the kernel needs the Pi linker script. `make test_unit` retains the direct rustc harness checks.
+
 - [Native development tools](https://github.com/bsgbryan/hos/wiki/Native-development-tools)
 - [Editor and Cargo checks](https://github.com/bsgbryan/hos/wiki/Editor-and-Cargo-checks). Zed uses `make -s -k editor_check BSP=rpi3` on save. It checks the `no_std` kernel on `aarch64-unknown-none-softfloat` and all six Rust test harnesses on Cargo's native `host-tuple`. One Cargo invocation cannot check both on the bare-metal target, which has no `std` or `test` crate. `-k` reports both sets of errors even if one fails. To select Pi 4 in `.zed/settings.json`, change both `bsp_rpi3` and `BSP=rpi3` to their Pi 4 equivalents. Run `make test_unit` to link and execute the host tests.
 - [Boot validation](https://github.com/bsgbryan/hos/wiki/Boot-validation)
@@ -90,7 +92,7 @@ The [world](src/adventure.rs) derives terrain, decoration, objects and collision
 
 # Licensing and contributions
 
-The current HOS kernel remains available under [MIT](LICENSE-MIT) or [Apache-2.0](LICENSE-APACHE), including for commercial use. The noncommercial policy is for separately approved future components only. Read the [licensing boundaries](LICENSING.md) and [contribution policy](CONTRIBUTING.md) before submitting work.
+HOS is Bryan Maynard's personal project. MayB Games has no ownership or special licensing rights in HOS. The current HOS software, including the adventure and explorer, remains available under [MIT](LICENSE-MIT) or [Apache-2.0](LICENSE-APACHE), including for commercial use. The noncommercial policy is for separately approved future components only. Read the [licensing boundaries](LICENSING.md) and [contribution policy](CONTRIBUTING.md) before submitting work.
 
 Run `make test_licensing` in a Git checkout with Python 3.11+ to check [reviewed paths and notices](LICENSING.md#inventory-review). This also runs with `make test_diagnostics` and `make test`. The [v0.27 review](PROVENANCE.md#v0270-review) identifies candidates for future decisions; it does not relicense the adventure, explorer or other existing code.
 

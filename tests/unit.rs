@@ -35,17 +35,17 @@ mod block;
 mod ecs;
 #[path = "../src/sim.rs"]
 mod sim;
-#[path = "../src/adventure.rs"]
+#[path = "../apps/adventure/src/adventure.rs"]
 mod adventure;
-#[path = "../src/scene.rs"]
+#[path = "../apps/adventure/src/scene.rs"]
 mod scene;
 #[path = "../src/raster.rs"]
 mod raster;
-#[path = "../src/explorer.rs"]
+#[path = "../apps/explorer/src/explorer.rs"]
 mod explorer;
-#[path = "../src/library.rs"]
+#[path = "../apps/explorer/src/library.rs"]
 mod library;
-#[path = "../src/reader.rs"]
+#[path = "../apps/explorer/src/reader.rs"]
 mod reader;
 #[path = "../src/graphics.rs"]
 mod graphics;

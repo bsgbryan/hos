@@ -64,7 +64,13 @@ class EditorChecks(unittest.TestCase):
                 '//! Diagnostic probe.\n#![no_std]\n#![no_main]\n'
                 '#[panic_handler] fn panic(_: &core::panic::PanicInfo) -> ! { loop {} }\n'
                 'compile_error!("kernel probe");\n')
-            (root / 'tests/host.rs').write_text('compile_error!("host probe");\n')
+            shutil.copyfile(self.root / 'build.rs', root / 'build.rs')
+            for member in ('tests', 'apps/adventure', 'apps/explorer'):
+                (root / member).mkdir(parents=True, exist_ok=True)
+                shutil.copyfile(self.root / member / 'Cargo.toml', root / member / 'Cargo.toml')
+            for harness in (self.root / 'tests').glob('*.rs'):
+                probe = 'compile_error!("host probe");\n' if harness.name == 'unit.rs' else ''
+                (root / 'tests' / harness.name).write_text(probe)
             result = subprocess.run(self.command(), cwd=root, capture_output=True, text=True,
                                     timeout=60, check=False)
             self.assertNotEqual(result.returncode, 0)
@@ -95,6 +101,20 @@ class BoardSelection(unittest.TestCase):
     def test_conflicting_boards(self):
         self.assert_rejected('Conflicting BSPs. Enable only one of `bsp_rpi3` or `bsp_rpi4`.',
                              'bsp_rpi3', 'bsp_rpi4')
+
+    def test_native_board_guards(self):
+        for features, expected in [([], 'No BSP selected. Enable exactly one of `bsp_rpi3` or `bsp_rpi4`.'),
+                                   (['--features', 'bsp_rpi3,bsp_rpi4'],
+                                    'Conflicting BSPs. Enable only one of `bsp_rpi3` or `bsp_rpi4`.')]:
+            with self.subTest(features=features):
+                result = subprocess.run(['cargo', 'check', '--locked', '-p', 'hos-host-tests', '--tests',
+                                         '--target', 'host-tuple', '--message-format=json', *features],
+                                        cwd=Path(__file__).resolve().parents[1], capture_output=True,
+                                        text=True, timeout=60, check=False)
+                self.assertNotEqual(result.returncode, 0)
+                messages = [event['message']['message'] for event in map(json.loads, result.stdout.splitlines())
+                            if event['reason'] == 'compiler-message' and event['message']['level'] in ('warning', 'error')]
+                self.assertEqual(messages, [expected], result.stderr)
 
     def test_adventure_requires_exclusive_storage(self):
         for feature in ('sim_test', 'fs_test', 'block_test'):
@@ -145,7 +165,35 @@ class BoardSelection(unittest.TestCase):
                                     cwd=Path(__file__).resolve().parents[1], capture_output=True,
                                     text=True, timeout=30, check=True)
             self.assertEqual(result.stderr, '')
-            self.assertEqual([pkg['name'] for pkg in json.loads(result.stdout)['packages']], ['hos'])
+            metadata = json.loads(result.stdout)
+            packages = {pkg['name']: pkg for pkg in metadata['packages']}
+            self.assertCountEqual(packages, ['hos', 'hos-host-tests', 'hos-adventure', 'hos-explorer'])
+            self.assertEqual(metadata['workspace_default_members'], [packages['hos']['id']])
+            self.assertCountEqual(metadata['workspace_members'], [pkg['id'] for pkg in packages.values()])
+            self.assertEqual(len({pkg['version'] for pkg in packages.values()}), 1)
+            for pkg in packages.values():
+                self.assertEqual(pkg['dependencies'], [])
+                self.assertEqual(pkg['license'], 'MIT OR Apache-2.0')
+                self.assertEqual(pkg['publish'], [])
+                kinds = {'test', 'custom-build'} if pkg['name'] == 'hos-host-tests' else {'bin', 'custom-build'}
+                self.assertEqual({kind for target in pkg['targets'] for kind in target['kind']}, kinds)
+
+    def test_application_images(self):
+        for app, board in itertools.product(('adventure', 'explorer'), ('bsp_rpi3', 'bsp_rpi4')):
+            name = 'hos-' + app
+            command = ['cargo', 'check', '--locked', '-p', name, '--bin', name, '--message-format=json',
+                       '--target', 'aarch64-unknown-none-softfloat', '--features', board]
+            with self.subTest(app=app, board=board):
+                result = subprocess.run(command, cwd=Path(__file__).resolve().parents[1], capture_output=True,
+                                        text=True, timeout=60, check=True)
+                events = list(map(json.loads, result.stdout.splitlines()))
+                self.assertFalse([e for e in events if e['reason'] == 'compiler-message'])
+                binaries = [e for e in events if e['reason'] == 'compiler-artifact' and e['target']['kind'] == ['bin']]
+                self.assertEqual([e['target']['name'] for e in binaries], [name])
+                expected = {'default', app, board}
+                if app == 'adventure':
+                    expected.update(('simulation', 'graphics'))
+                self.assertEqual(set(binaries[0]['features']), expected)
 
     def test_each_board_alone(self):
         for board in ('bsp_rpi3', 'bsp_rpi4'):

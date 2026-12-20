@@ -24,7 +24,9 @@ PINNED = {
     'CC0-1.0': {ART + 'License.txt', ART + 'Tilesheet.txt',
                 ART + 'Tilemap/colored_tilemap_packed.png', 'src/kenney.bin'},
 }
-METADATA = {'.gitignore', '.zed/settings.json', 'Cargo.lock', 'Cargo.toml'}
+MANIFESTS = {'Cargo.toml': 'hos', 'tests/Cargo.toml': 'hos-host-tests',
+             'apps/adventure/Cargo.toml': 'hos-adventure', 'apps/explorer/Cargo.toml': 'hos-explorer'}
+METADATA = {'.gitignore', '.zed/settings.json', 'Cargo.lock', *MANIFESTS}
 NOTICE = re.compile(r'copyright|richter|tutorial|ruspiro|\bkenney\b|micro roguelike|\bCC0\b', re.IGNORECASE)
 REQUIRED = set().union(*PINNED.values(), METADATA, {INDEX, 'LICENSING.md', 'Makefile', 'PROVENANCE.md'})
 
@@ -95,16 +97,32 @@ def check_file(path, entry, data):
             return 'attribution or modification notice changed'
         if path == 'Makefile' and f'\tcp {ART}License.txt $(display_out)/Kenney-CC0.txt' not in text.splitlines():
             return 'graphical image notice copy missing'
-    elif path == 'Cargo.toml':
+    elif path in MANIFESTS:
         manifest = tomllib.loads(text)
         package = manifest.get('package')
-        if (not isinstance(package, dict) or package.get('name') != 'hos' or package.get('license') != DUAL
-                or 'license-file' in package or 'workspace' in manifest):
+        if (not isinstance(package, dict) or package.get('name') != MANIFESTS[path]
+                or package.get('license') != DUAL or 'license-file' in package
+                or package.get('publish') is not False or 'workspace' in package
+                or package.get('version') != {'workspace': True} or package.get('autotests') is not False):
             return 'review package licensing and workspace boundaries'
+        workspace = manifest.get('workspace')
+        if path == 'Cargo.toml':
+            if (not isinstance(workspace, dict) or workspace.get('members') != ['tests', 'apps/adventure', 'apps/explorer']
+                    or workspace.get('default-members') != ['.'] or workspace.get('resolver') != '3'
+                    or set(workspace) != {'members', 'default-members', 'resolver', 'package', 'lints'}
+                    or not isinstance(workspace['package'], dict)
+                    or set(workspace['package']) != {'version', 'edition'}):
+                return 'review workspace membership and defaults'
+        elif workspace is not None:
+            return 'unexpected nested workspace'
     elif path == 'Cargo.lock':
         packages = tomllib.loads(text).get('package')
-        if (not isinstance(packages, list) or len(packages) != 1 or not isinstance(packages[0], dict)
-                or packages[0].get('name') != 'hos' or set(packages[0]) != {'name', 'version'}):
+        if (not isinstance(packages, list) or len(packages) != len(MANIFESTS)
+                or any(not isinstance(pkg, dict) or set(pkg) != {'name', 'version'}
+                       or not isinstance(pkg['name'], str) or not isinstance(pkg['version'], str)
+                       for pkg in packages)
+                or {pkg['name'] for pkg in packages} != set(MANIFESTS.values())
+                or len({pkg['version'] for pkg in packages}) != 1):
             return 'review dependency provenance and distribution notices'
     elif path == 'LICENSING.md' and '**None at this revision.**' not in text:
         return 'review component designations and package terms'
@@ -150,8 +168,14 @@ class Licensing(unittest.TestCase):
         self.paths = REQUIRED | {'src/library.rs', 'src/console.rs'}
         self.files = dict.fromkeys(self.paths, b'fixture')
         self.files['LICENSING.md'] = b'**None at this revision.**'
-        self.files['Cargo.toml'] = f'[package]\nname = "hos"\nlicense = "{DUAL}"\n'.encode()
-        self.files['Cargo.lock'] = b'[[package]]\nname = "hos"\nversion = "1.0.0"\n'
+        for path, name in MANIFESTS.items():
+            self.files[path] = (f'[package]\nname = "{name}"\nlicense = "{DUAL}"\n'
+                                'version.workspace = true\npublish = false\nautotests = false\n').encode()
+        self.files['Cargo.toml'] += (b'[workspace]\nmembers = ["tests", "apps/adventure", "apps/explorer"]\n'
+                                     b'default-members = ["."]\nresolver = "3"\n[workspace.lints]\n'
+                                     b'[workspace.package]\nversion = "1.0.0"\nedition = "2024"\n')
+        self.files['Cargo.lock'] = ''.join(f'[[package]]\nname = "{name}"\nversion = "1.0.0"\n'
+                                           for name in MANIFESTS.values()).encode()
         self.files['Makefile'] = (f'# {MARKER} {DUAL}\n'
                                   f'\tcp {ART}License.txt $(display_out)/Kenney-CC0.txt\n').encode()
         self.files['src/library.rs'] = f'// {MARKER} {DUAL}\n'.encode()
@@ -194,12 +218,34 @@ class Licensing(unittest.TestCase):
 
     def test_package(self):
         entry = Entry('integration', 'metadata', '-')
-        good = self.files['Cargo.toml'].decode()
-        self.assertIsNone(check_file('Cargo.toml', entry, good.encode()))
-        for bad in ['[package]', good.replace(DUAL, 'MIT'), good + '[workspace]',
-                    good + 'license-file = "other"', '[other]\n' + good.splitlines()[-1]]:
-            self.assertEqual(check_file('Cargo.toml', entry, bad.encode()),
-                             'review package licensing and workspace boundaries')
+        for path in MANIFESTS:
+            good = self.files[path].decode()
+            self.assertIsNone(check_file(path, entry, good.encode()))
+            for bad in ['[package]', good.replace(DUAL, 'MIT'), good.replace('publish = false', 'publish = true'),
+                        good.replace('[package]', '[package]\nlicense-file = "other"'),
+                        good.replace('[package]', '[other]')]:
+                self.assertEqual(check_file(path, entry, bad.encode()),
+                                 'review package licensing and workspace boundaries')
+
+    def test_workspace_boundaries(self):
+        root = self.files['Cargo.toml']
+        for bad in [root.replace(b'"tests"', b'"*"'), root.replace(b'["."]', b'["tests"]'),
+                    root.replace(b', "apps/explorer"', b''), root.replace(b'apps/adventure', b'apps/other'),
+                    root + b'license = "MIT"', root.replace(b'"3"', b'"2"')]:
+            self.files['Cargo.toml'] = bad
+            self.assertEqual(self.scan(self.paths), ['Cargo.toml: review workspace membership and defaults'])
+        self.files['Cargo.toml'] = root
+        self.files['tests/Cargo.toml'] += b'[workspace]'
+        self.assertEqual(self.scan(self.paths), ['tests/Cargo.toml: unexpected nested workspace'])
+
+    def test_workspace_lock_stress_and_recovery(self):
+        lock = self.files['Cargo.lock']
+        for bad in [lock.replace(b'host-tests', b'other'), lock.replace(b'1.0.0', b'2.0.0', 1),
+                    lock + b'dependencies = ["hos"]', lock * 1000]:
+            self.files['Cargo.lock'] = bad
+            self.assertEqual(self.scan(self.paths), ['Cargo.lock: review dependency provenance and distribution notices'])
+        self.files['Cargo.lock'] = lock
+        self.assertEqual(self.scan(self.paths), [])
 
     def test_dependency_and_policy_drift(self):
         self.files['Cargo.lock'] += b'[[package]]\nname = "other"\n'

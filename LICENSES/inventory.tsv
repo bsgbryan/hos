@@ -14,7 +14,14 @@ LICENSING.md	integration	document	-
 Makefile	integration	MIT OR Apache-2.0	2ce2770cd04e7ccc1d3cf61543f471b750e211fff964f093d19d2883eb04b9e1
 PROVENANCE.md	integration	document	-
 README.md	integration	document	-
-THIRD_PARTY.md	integration	credits	210a4662e79554dad6df956bbb75c35ca99d47583d76457e108b612060d03afb
+THIRD_PARTY.md	integration	credits	f62a0b25bb0d353dc117a8a364e567d155d475d229e2ba38122b958a9d00baa0
+apps/adventure/Cargo.toml	adventure	metadata	-
+apps/adventure/src/adventure.rs	adventure	MIT OR Apache-2.0	a875ee3f6592d52255833109af5adf902a453e9ea51a567200213fc5ea3f8d5b
+apps/adventure/src/scene.rs	adventure	MIT OR Apache-2.0	397c83a9dde86da5a7aa041acbc7071f98a1e7f35a58b1456f9e6b07eec1e0ba
+apps/explorer/Cargo.toml	explorer	metadata	-
+apps/explorer/src/explorer.rs	explorer	MIT OR Apache-2.0	-
+apps/explorer/src/library.rs	explorer	MIT OR Apache-2.0	c4bbf1b73913abd08ca31f46f34c1990236249fc5b9442b28b524cbf18246293
+apps/explorer/src/reader.rs	explorer	MIT OR Apache-2.0	-
 assets/kenney_micro-roguelike/License.txt	kenney	CC0-1.0	28329ee2bea78a87124532ff0b9c313733df03456c724524ae256d885ddacbac
 assets/kenney_micro-roguelike/Tilemap/colored_tilemap_packed.png	kenney	CC0-1.0	a3ef37b07dfee7367f17513d0d3ff1256e2cc208af76bd094666b61db69d3812
 assets/kenney_micro-roguelike/Tilesheet.txt	kenney	CC0-1.0	adb41b06f9fbffd1e3e24dbb3266dae45ba9088399bf0cfb4a95ce9959714a69
@@ -33,7 +40,6 @@ src/_arch/aarch64/memory/mmu/translation_table.rs	integration	MIT OR Apache-2.0	
 src/_arch/aarch64/memory/mmu_controls.rs	base	MIT OR Apache-2.0	-
 src/_arch/aarch64/time.rs	base	MIT OR Apache-2.0	7a5d31f64f9dd134d11a46d1f60eccc8b76e6255dbd0b59dba6e74c08aa7cf43
 src/_arch/aarch64/timer_controls.rs	base	MIT OR Apache-2.0	-
-src/adventure.rs	adventure	MIT OR Apache-2.0	a875ee3f6592d52255833109af5adf902a453e9ea51a567200213fc5ea3f8d5b
 src/block.rs	block	MIT OR Apache-2.0	-
 src/block/sd.rs	block	MIT OR Apache-2.0	-
 src/block/service.rs	block	MIT OR Apache-2.0	-
@@ -67,7 +73,6 @@ src/ecs/runner.rs	ecs	MIT OR Apache-2.0	-
 src/ecs/tests.rs	ecs	MIT OR Apache-2.0	-
 src/exception.rs	base	MIT OR Apache-2.0	60c7b4b919e607a7feb19d11e699c9a82a7bdca57d15a88015c5e589b858b01c
 src/exception/asynchronous.rs	base	MIT OR Apache-2.0	60c7b4b919e607a7feb19d11e699c9a82a7bdca57d15a88015c5e589b858b01c
-src/explorer.rs	explorer	MIT OR Apache-2.0	-
 src/fs.rs	hosfs	MIT OR Apache-2.0	-
 src/fs/native.rs	hosfs	MIT OR Apache-2.0	-
 src/fs/service.rs	hosfs	MIT OR Apache-2.0	-
@@ -78,7 +83,6 @@ src/io.rs	base	MIT OR Apache-2.0	-
 src/io/service.rs	base	MIT OR Apache-2.0	-
 src/io/tests.rs	base	MIT OR Apache-2.0	-
 src/kenney.bin	kenney	CC0-1.0	cd1bfeabcca2dd8a1223ce0a859b1c3c3bd0f122670e4c9f72c5bf02c7ce5640
-src/library.rs	explorer	MIT OR Apache-2.0	c4bbf1b73913abd08ca31f46f34c1990236249fc5b9442b28b524cbf18246293
 src/main.rs	integration	MIT OR Apache-2.0	7a5d31f64f9dd134d11a46d1f60eccc8b76e6255dbd0b59dba6e74c08aa7cf43
 src/memory.rs	base	MIT OR Apache-2.0	1e479f50408adc8245d35148769189a70ae9aedd75971e33b74a71b7932a851d
 src/memory/arena.rs	base	MIT OR Apache-2.0	-
@@ -90,7 +94,6 @@ src/memory/pool.rs	base	MIT OR Apache-2.0	-
 src/panic_wait.rs	base	MIT OR Apache-2.0	7a5d31f64f9dd134d11a46d1f60eccc8b76e6255dbd0b59dba6e74c08aa7cf43
 src/print.rs	base	MIT OR Apache-2.0	7a5d31f64f9dd134d11a46d1f60eccc8b76e6255dbd0b59dba6e74c08aa7cf43
 src/raster.rs	graphics	MIT OR Apache-2.0	f3e4255d030784a63743fc0f9cb78b9ca91f1139b31c54b125977b1e3f458f7d
-src/reader.rs	explorer	MIT OR Apache-2.0	-
 src/runtime.rs	integration	MIT OR Apache-2.0	-
 src/runtime/block_test.rs	block	MIT OR Apache-2.0	-
 src/runtime/channel_test.rs	base	MIT OR Apache-2.0	-
@@ -105,7 +108,6 @@ src/runtime/scheduler.rs	base	MIT OR Apache-2.0	-
 src/runtime/self_test.rs	integration	MIT OR Apache-2.0	-
 src/runtime/sim_test.rs	simulation	MIT OR Apache-2.0	-
 src/runtime/simulation.rs	simulation	MIT OR Apache-2.0	-
-src/scene.rs	adventure	MIT OR Apache-2.0	397c83a9dde86da5a7aa041acbc7071f98a1e7f35a58b1456f9e6b07eec1e0ba
 src/sim.rs	simulation	MIT OR Apache-2.0	-
 src/sim/clock.rs	simulation	MIT OR Apache-2.0	-
 src/sim/tests.rs	simulation	MIT OR Apache-2.0	-
@@ -116,6 +118,7 @@ src/synchronization.rs	base	MIT OR Apache-2.0	30551757bc7c470e3b17ac9f863396320a
 src/time.rs	base	MIT OR Apache-2.0	60c7b4b919e607a7feb19d11e699c9a82a7bdca57d15a88015c5e589b858b01c
 src/time/deadline.rs	base	MIT OR Apache-2.0	-
 src/time/self_test.rs	base	MIT OR Apache-2.0	-
+tests/Cargo.toml	review	metadata	-
 tests/adventure_boot.py	adventure	MIT OR Apache-2.0	9d7c92cbe9165af65fa1669622569a36c6fab5aeaeb7b0016dc622f850f946be
 tests/boot.py	integration	MIT OR Apache-2.0	-
 tests/boot_entry.py	base	MIT OR Apache-2.0	-

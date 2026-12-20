@@ -4,143 +4,57 @@
 // Copyright (c) 2025 Bryan Maynard <bsgbryan@gmail.com>
 // Modified for HOS; based on Rust Raspberry Pi OS Tutorials.
 
-/// Call the function provided by the `\handler` parameter after saving the exception context
-/// Provide the context as the first parameter to `\handler`
-.macro CALL_WITH_CONTEXT handler
-__vector_\handler:
-  // Make room on the stack for the exception context
-  sub sp, sp, #16 * 17
-
-  // Store all General Purpose Registers on the stack
-  stp  x0,  x1, [sp, #16 *  0]
-  stp  x2,  x3, [sp, #16 *  1]
-  stp  x4,  x5, [sp, #16 *  2]
-  stp  x6,  x7, [sp, #16 *  3]
-  stp  x8,  x9, [sp, #16 *  4]
-  stp x10, x11, [sp, #16 *  5]
-  stp x12, x13, [sp, #16 *  6]
-  stp x14, x15, [sp, #16 *  7]
-  stp x16, x17, [sp, #16 *  8]
-  stp x18, x19, [sp, #16 *  9]
-  stp x20, x21, [sp, #16 * 10]
-  stp x22, x23, [sp, #16 * 11]
-  stp x24, x25, [sp, #16 * 12]
-  stp x26, x27, [sp, #16 * 13]
-  stp x28, x29, [sp, #16 * 14]
-
-  // Add the Exception Link Register (ELR_EL1), Saved Program Status (SPSR_EL1), and Exception Syndrome Register (ESR_EL1)
-  mrs x1,  ELR_EL1
-  mrs x2, SPSR_EL1
-  mrs x3,  ESR_EL1
-
-  stp lr, x1, [sp, #16 * 15]
-  stp x2, x3, [sp, #16 * 16]
-
-  // x0 is the first argument for the function called through `\handler`
-  mov x0, sp
-
-  // Call `\handler`
-  bl \handler
-
-  // After returning from exception handling code, replay the saved context and return via eret
-  b __exception_restore_context
-
-.size __vector_\handler, . - __vector_\handler
-.type __vector_\handler, function
-.endm
-
-.macro FIQ_SUSPEND
-1:  wfe
+// Arm ARM DDI 0487, AArch64 exception vectors: four origins, each
+// sync/IRQ/FIQ/SError. HOS never services FIQ; park without touching SP.
+// Save the two argument registers before using x1 as the slot number.
+.section .hos.vectors, "ax"
+.irp slot, 0,1,2,3,4,5,6,7,8,9,10,11,12,13,14,15
+  .if (\slot & 3) == 2
+    1: wfe
     b 1b
+  .else
+    stp x0, x1, [sp, #-{bytes}]!
+    mov x1, #\slot
+    b .Lcapture
+  .endif
+  .balign 128
+.endr
+
+// AAPCS64 soft-float. An interrupt can land between any two instructions,
+// so preserve even caller-saved registers. Generate both halves from one map.
+.macro hos_pairs op
+  \op x2,  x3,  [sp, #16]
+  \op x4,  x5,  [sp, #32]
+  \op x6,  x7,  [sp, #48]
+  \op x8,  x9,  [sp, #64]
+  \op x10, x11, [sp, #80]
+  \op x12, x13, [sp, #96]
+  \op x14, x15, [sp, #112]
+  \op x16, x17, [sp, #128]
+  \op x18, x19, [sp, #144]
+  \op x20, x21, [sp, #160]
+  \op x22, x23, [sp, #176]
+  \op x24, x25, [sp, #192]
+  \op x26, x27, [sp, #208]
+  \op x28, x29, [sp, #224]
 .endm
 
-.section .text
+.section .text.hos_trap, "ax"
+.Lcapture:
+  hos_pairs stp
+  mrs x2, elr_el1
+  mrs x3, spsr_el1
+  mrs x4, esr_el1
+  stp x30, x2, [sp, #{link}]
+  stp x3, x4, [sp, #{status}]
+  mov x0, sp
+  bl {dispatch}
 
-// -------------------------- //
-// The Exception Vector Table //
-// -------------------------- //
-
-// Align by 2^11 bytes, as demanded by ARMv8-A
-// Same as `ALIGN(2048)` in a linker script
-.align 11
-
-// Export a symbol for the Rust code to use
-__exception_vector_table_start:
-// Current exception level with SP_EL0
-//
-// .org sets the offset relative to the section start
-//
-// # Safety
-//
-// - It must be ensured that `CALL_WITH_CONTEXT` <= 0x80 bytes
-.org 0x000
-  CALL_WITH_CONTEXT current_el0_synchronous
-.org 0x080
-  CALL_WITH_CONTEXT current_el0_irq
-.org 0x100
-  FIQ_SUSPEND
-.org 0x180
-  CALL_WITH_CONTEXT current_el0_serror
-
-// Current exception level with SP_ELx; x > 0
-.org 0x200
-  CALL_WITH_CONTEXT current_elx_synchronous
-.org 0x280
-  CALL_WITH_CONTEXT current_elx_irq
-.org 0x300
-  FIQ_SUSPEND
-.org 0x380
-  CALL_WITH_CONTEXT current_elx_serror
-
-// Lower exception level: AArch64
-.org 0x400
-  CALL_WITH_CONTEXT lower_aarch64_synchronous
-.org 0x480
-  CALL_WITH_CONTEXT lower_aarch64_irq
-.org 0x500
-  FIQ_SUSPEND
-.org 0x580
-  CALL_WITH_CONTEXT lower_aarch64_serror
-
-// Lower exception level: AArch32
-.org 0x600
-  CALL_WITH_CONTEXT lower_aarch32_synchronous
-.org 0x680
-  CALL_WITH_CONTEXT lower_aarch32_irq
-.org 0x700
-  FIQ_SUSPEND
-.org 0x780
-  CALL_WITH_CONTEXT lower_aarch32_serror
-.org 0x800
-// -------------------------------- //
-// fn __exception_restore_context() //
-// -------------------------------- //
-__exception_restore_context:
-  ldr w19,      [sp, #16 * 16]
-  ldp lr,  x20, [sp, #16 * 15]
-
-  msr SPSR_EL1, x19
-  msr  ELR_EL1, x20
-
-  ldp  x0,  x1, [sp, #16 *  0]
-  ldp  x2,  x3, [sp, #16 *  1]
-  ldp  x4,  x5, [sp, #16 *  2]
-  ldp  x6,  x7, [sp, #16 *  3]
-  ldp  x8,  x9, [sp, #16 *  4]
-  ldp x10, x11, [sp, #16 *  5]
-  ldp x12, x13, [sp, #16 *  6]
-  ldp x14, x15, [sp, #16 *  7]
-  ldp x16, x17, [sp, #16 *  8]
-  ldp x18, x19, [sp, #16 *  9]
-  ldp x20, x21, [sp, #16 * 10]
-  ldp x22, x23, [sp, #16 * 11]
-  ldp x24, x25, [sp, #16 * 12]
-  ldp x26, x27, [sp, #16 * 13]
-  ldp x28, x29, [sp, #16 * 14]
-
-  add sp, sp, #16 * 17
-
+  // Rust may edit both the resume PC and the register result of a probe.
+  ldp x30, x2, [sp, #{link}]
+  ldr x3, [sp, #{status}]
+  msr elr_el1, x2
+  msr spsr_el1, x3
+  hos_pairs ldp
+  ldp x0, x1, [sp], #{bytes}
   eret
-
-.size __exception_restore_context, . - __exception_restore_context
-.type __exception_restore_context, function

@@ -44,7 +44,7 @@ fn saved_flags_are_independent() {
 
 #[test]
 fn assembly_frame_offsets_and_storage_budget() {
-  // CALL_WITH_CONTEXT in exception.s allocates 17 register pairs.
+  // The vector pre-indexed STP reserves exactly 17 pairs.
   assert_eq!(size_of::<ExceptionContext>(), 17 * 16);
   assert_eq!(align_of::<ExceptionContext>(), 8);
   assert_eq!(offset_of!(ExceptionContext, gpr), 0);
@@ -146,4 +146,27 @@ fn worst_case_diagnostic_fits_1280_byte_budget() {
   let mut writer = Sink(sink);
   context.write_to(&mut writer, || u64::MAX).unwrap();
   println!("Worst-case diagnostic: {} / 1280 bytes", writer.0.position());
+}
+
+#[test]
+fn unit_vector_offsets_follow_arm_origins() {
+  for offset in (0..0x800).step_by(128) {
+    let expected = match offset {
+      0x000 | 0x080 | 0x180 => Route::UnsupportedStack,
+      0x200 => Route::Synchronous,
+      0x280 => Route::Irq,
+      _ => Route::Fatal,
+    };
+    assert_eq!(route(offset / 128), expected, "VBAR + {offset:#x}");
+  }
+}
+
+#[test]
+fn diagnostics_invalid_slot_never_aliases_a_resumable_origin() {
+  for high in 4..usize::BITS {
+    for slot in 0..16 {
+      assert_eq!(route((1usize << high) | slot), Route::Fatal);
+    }
+  }
+  assert_eq!(route(usize::MAX), Route::Fatal);
 }

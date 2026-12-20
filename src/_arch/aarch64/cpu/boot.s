@@ -4,101 +4,77 @@
 // Copyright (c) 2025 Bryan Maynard <bsgbryan@gmail.com>
 // Modified for HOS; based on Rust Raspberry Pi OS Tutorials.
 
-//--------------------------------------------------------------------------------------------------
-// Definitions
-//--------------------------------------------------------------------------------------------------
-.macro ADR_REL register, symbol
-	adrp \register, \symbol
-	add	 \register, \register, #:lo12:\symbol
-.endm
-
-//--------------------------------------------------------------------------------------------------
-// Resources
-//--------------------------------------------------------------------------------------------------
-
-// Load the address of a symbol into a register, absolute
-// See: https://sourceware.org/binutils/docs-2.36/as/AArch64_002dRelocations.html
-// .macro ADR_ABS register, symbol
-// 	movz \register, #:abs_g2:\symbol
-// 	movk \register, #:abs_g1_nc:\symbol
-// 	movk \register, #:abs_g0_nc:\symbol
-// .endm
-
-//--------------------------------------------------------------------------------------------------
-// Public Code
-//--------------------------------------------------------------------------------------------------
-.section .text._start
-
-//------------------------------------------------------------------------------
-// fn _start()
-//------------------------------------------------------------------------------
+// HOS Pi 3/4: two firmware entry addresses, one stackless return path.
+// Arm DDI 0487: CurrentEL, MPIDR_EL1, SP_EL1 and ERET. AAPCS64: x0
+// carries the Rust argument, SP is 16-byte aligned. Neither entry returns.
+.section .hos.entry, "ax"
+.global _start, _worker_start
+.type _start, %function
 _start:
-	mov x3, x0 // Preserve the firmware handoff through BSS initialization.
-	// Only proceed if the core is in EL2, park it otherwise
-	mrs x0, CurrentEL
-	cmp x0, {CONST_CURRENTEL_EL2}
-	b.ne .L_parking_loop
-	// Only core 0 clears BSS. Workers enter via the firmware spin table.
-	mrs x1, MPIDR_EL1
-	and x1, x1, {CONST_CORE_ID_MASK}
-	ldr x2, BOOT_CORE_ID // provided by bsp/__board_name__/cpu.rs
-	cmp x1, x2
-	b.ne .L_parking_loop
-	// If execution reaches here, it is the boot core
-	// Initialize DRAM
-	ADR_REL x0, __bss_start
-	ADR_REL x1, __bss_end_exclusive
+  mov w5, wzr
+  b .Ladmit
+.size _start, . - _start
 
-.L_bss_init_loop:
-	cmp x0, x1
-	b.eq .L_prepare_rust
-	stp xzr, xzr, [x0], #16
-	b .L_bss_init_loop
-// .L_relocate_binary:
-// 	ADR_REL x0, __binary_nonzero_start // The address the binary was loaded into
-// 	ADR_ABS x1, __binary_nonzero_start // The address the binary was linked to
-// 	ADR_ABS x2, __binary_nonzero_end_exclusive
-// .L_copy_loop:
-// 	ldr x3, [x0], #8
-// 	str x3, [x1], #8
-// 	cmp x1, x2
-// 	b.lo .L_copy_loop
-// Prepare the jump to Rust code
-.L_prepare_rust:
-	// Set the stack pointer
-	// This ensures that any code in EL2 that needs the stack will work
-	ADR_REL x0, __boot_core_stack_end_exclusive
-	mov sp, x0
-	// Reject a missing architectural counter before Rust uses it as a divisor.
-	mrs x2, CNTFRQ_EL0
-	cbz w2, .L_parking_loop
-	// Jump to Rust code
-	mov x1, x3
-	b _start_rust
-// Infinitely wait for events (aka "park the core")
-.L_parking_loop:
-	wfe
-	b	.L_parking_loop
-
-.size	_start, . - _start
-.type	_start, function
-.global	_start
-
-.global _worker_start
-.type _worker_start, function
+.type _worker_start, %function
 _worker_start:
-    msr daifset, #15
-    mrs x0, CurrentEL
-    cmp x0, {CONST_CURRENTEL_EL2}
-    b.ne .L_parking_loop
-    mrs x1, MPIDR_EL1
-    and x1, x1, #0xff
-    cbz x1, .L_parking_loop
-    cmp x1, #3
-    b.hi .L_parking_loop
-    dsb sy
-    ADR_REL x0, __worker_base
-    add x0, x0, x1, lsl #17 // guard + stack = 128 KiB per worker
-    mov sp, x0
-    b _worker_rust
+  mov w5, #1
 .size _worker_start, . - _worker_start
+
+.Ladmit:
+  mrs x1, CurrentEL
+  cmp x1, #8
+  b.ne .Lpark
+  msr daifset, #15
+  mrs x1, MPIDR_EL1
+  and x1, x1, #0xff             // Full Aff0: never alias a fifth CPU onto stack 0.
+  cmp x1, #3
+  b.hi .Lpark
+  mrs x2, CNTFRQ_EL0
+  cbz w2, .Lpark
+  ldr x2, BOOT_CORE_ID
+  cmp x1, x2
+  cset w3, ne
+  cmp w3, w5                    // Wrong entry for this core: no stores allowed.
+  b.ne .Lpark
+  cbnz w5, .Lsecondary
+
+  // Keep firmware x0 live. Linker guarantees whole 16-byte pairs, even
+  // for empty BSS. No cache-line zero instruction or cacheable RAM assumed.
+  adrp x2, __bss_start
+  add x2, x2, :lo12:__bss_start
+  adrp x3, __bss_end_exclusive
+  add x3, x3, :lo12:__bss_end_exclusive
+  cmp x2, x3
+  b.eq .Lprimary
+.Lclear:
+  stp xzr, xzr, [x2], #16
+  cmp x2, x3
+  b.lo .Lclear
+.Lprimary:
+  adrp x4, {primary}
+  add x4, x4, :lo12:{primary}
+  b .Llaunch
+
+.Lsecondary:
+  dsb sy                        // Firmware observed release_workers' spin slot.
+  mov x0, x1
+  adrp x4, {worker}
+  add x4, x4, :lo12:{worker}
+
+.Llaunch:
+  adr x2, __stack_tops
+  ldr x2, [x2, x1, lsl #3]
+  msr sp_el1, x2
+  mov x3, #{execution}
+  msr hcr_el2, x3
+  isb
+  mov x3, #{timer}
+  msr cnthctl_el2, x3
+  msr cntvoff_el2, xzr
+  mov x3, #{status}
+  msr spsr_el2, x3
+  msr elr_el2, x4
+  eret
+.Lpark:
+  wfe
+  b .Lpark

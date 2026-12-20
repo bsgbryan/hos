@@ -4,30 +4,30 @@
 // Copyright (c) 2025 Bryan Maynard <bsgbryan@gmail.com>
 // Modified for HOS; based on Rust Raspberry Pi OS Tutorials.
 
-//! Architectural synchronous and asynchronous exception handling
-//! 
-//! # Overview
-//! 
-//! Since modules are imported into generic modules using the path attribute,
-//! the path of this file is: `crate::exception::arch_asynchronous`
+//! HOS EL1 trap boundary. Slot numbering follows Arm DDI 0487;
+//! the frame is shared with exception.s, not a compiler interrupt ABI.
 
-use core::{
-  arch::{asm, global_asm},
-  cell::UnsafeCell,
-  fmt::{
-    Display,
-    Formatter,
-    Result,
-  },
-};
+use core::{arch::{asm, global_asm}, fmt, mem::{offset_of, size_of}};
+use crate::exception::PrivilegeLevel;
 
 #[path = "exception/status.rs"]
 pub(super) mod status;
+use status::{ExceptionContext, Route};
 
-use status::ExceptionContext;
-use crate::exception::PrivilegeLevel;
+const _: () = {
+  assert!(offset_of!(ExceptionContext, gpr) == 0);
+  assert!(offset_of!(ExceptionContext, lr) == 30 * 8);
+  assert!(offset_of!(ExceptionContext, elr_el1) == offset_of!(ExceptionContext, lr) + 8);
+  assert!(size_of::<ExceptionContext>() % 16 == 0);
+};
 
-global_asm!(include_str!("exception.s"));
+global_asm!(
+  include_str!("exception.s"),
+  bytes = const size_of::<ExceptionContext>(),
+  link = const offset_of!(ExceptionContext, lr),
+  status = const offset_of!(ExceptionContext, spsr_el1),
+  dispatch = sym dispatch,
+);
 
 #[inline]
 fn read_far() -> u64 {
@@ -36,86 +36,34 @@ fn read_far() -> u64 {
   address
 }
 
-impl Display for ExceptionContext {
-  fn fmt(&self, f: &mut Formatter<'_>) -> Result {
+impl fmt::Display for ExceptionContext {
+  fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
     self.write_to(f, read_far)
   }
 }
 
-/// Prints verbose infomration about the exception and then panics
-fn default_exception_handler(exc: &ExceptionContext) {
-  panic!("CPU Exception:\n\n{}", exc);
-}
-
-#[unsafe(no_mangle)]
-extern "C" fn current_el0_synchronous(_e: &mut ExceptionContext) {
-  panic!("Should not be here: Use of SP_EL0 is EL1 is not supported")
-}
-
-#[unsafe(no_mangle)]
-extern "C" fn current_el0_irq(_e: &mut ExceptionContext) {
-  panic!("Should not be here: Use of SP_EL0 is EL1 is not supported")
-}
-#[unsafe(no_mangle)]
-extern "C" fn current_el0_serror(_e: &mut ExceptionContext) {
-  panic!("Should not be here: Use of SP_EL0 is EL1 is not supported")
-}
-
-#[unsafe(no_mangle)]
-extern "C" fn current_elx_synchronous(e: &mut ExceptionContext) {
-  #[cfg(feature = "exception_test")]
-  if e.elr_el1 == __test_read as *const () as u64
-    && e.esr_el1.current_data_abort()
-    && read_far() == 8 << 30
-  {
-    e.elr_el1 += 4;
-    e.gpr[0] = 0; // Return a sentinel instead of the original address.
-    return;
+extern "C" fn dispatch(frame: &mut ExceptionContext, slot: usize) {
+  match status::route(slot) {
+    Route::Irq => {
+      if let Err(source) = crate::bsp::driver::handle_irq() {
+        panic!("Unexpected IRQ source {source:#x}\n{frame}");
+      }
+      return;
+    }
+    Route::Synchronous => {
+      #[cfg(feature = "exception_test")]
+      if frame.elr_el1 == __test_read as *const () as u64
+        && frame.esr_el1.current_data_abort() && read_far() == 8 << 30
+      {
+        frame.elr_el1 += 4;
+        frame.gpr[0] = 0;
+        return;
+      }
+    }
+    Route::UnsupportedStack => panic!("Use of SP_EL0 at EL1 is not supported"),
+    Route::Fatal => {}
   }
-
-  default_exception_handler(e);
-}
-
-#[unsafe(no_mangle)]
-extern "C" fn current_elx_irq(e: &mut ExceptionContext) {
-  if let Err(source) = crate::bsp::driver::handle_irq() {
-    panic!("Unexpected IRQ source {source:#x}\n{e}");
-  }
-}
-
-#[unsafe(no_mangle)]
-extern "C" fn current_elx_serror(e: &mut ExceptionContext) {
-  default_exception_handler(e);
-}
-
-#[unsafe(no_mangle)]
-extern "C" fn lower_aarch64_synchronous(e: &mut ExceptionContext) {
-  default_exception_handler(e);
-}
-
-#[unsafe(no_mangle)]
-extern "C" fn lower_aarch64_irq(e: &mut ExceptionContext) {
-  default_exception_handler(e);
-}
-
-#[unsafe(no_mangle)]
-extern "C" fn lower_aarch64_serror(e: &mut ExceptionContext) {
-  default_exception_handler(e);
-}
-
-#[unsafe(no_mangle)]
-extern "C" fn lower_aarch32_synchronous(e: &mut ExceptionContext) {
-  default_exception_handler(e);
-}
-
-#[unsafe(no_mangle)]
-extern "C" fn lower_aarch32_irq(e: &mut ExceptionContext) {
-  default_exception_handler(e);
-}
-
-#[unsafe(no_mangle)]
-extern "C" fn lower_aarch32_serror(e: &mut ExceptionContext) {
-  default_exception_handler(e);
+  panic!("CPU Exception:\n\n{frame}");
 }
 
 /// The Processing Element's current privilege level
@@ -131,21 +79,11 @@ pub fn current_privilege_level() -> (PrivilegeLevel, &'static str) {
   }
 }
 
-/// Initialize exception handling by setting the Exception Vector Base Address Register
-/// 
-/// # Safety
-/// 
-/// - Changes the hardware state of the executing core
-/// - The vector table and the symbol `__exception_vector_table_start` from the assembly script must adhere to the alignment and size constraints demanded by the ARMv8-A Architecture Rerence Manual
+/// Install the linker-checked vector page on this core before unmasking IRQ.
 pub fn handling_init() {
-  // Provided by exception.s
-  unsafe extern "Rust" {
-    unsafe static __exception_vector_table_start: UnsafeCell<()>;
-  }
-
-  // Synchronize the new vector base before executing subsequent instructions.
+  unsafe extern "C" { static __exception_vector_table_start: u8; }
   unsafe {
-    asm!("msr VBAR_EL1, {}", "isb", in(reg) __exception_vector_table_start.get(),
+    asm!("msr VBAR_EL1, {}", "isb", in(reg) &raw const __exception_vector_table_start,
          options(nostack, preserves_flags));
   }
 }
@@ -162,7 +100,10 @@ unsafe extern "C" {
 
 #[cfg(feature = "exception_test")]
 pub fn test_faults() {
-  assert_eq!(unsafe { __test_read(8 << 30) }, 0, "Expected recovery via exception vector");
+  // A leaked frame per return would exhaust the seven-page primary stack.
+  for _ in 0..2048 {
+    assert_eq!(unsafe { __test_read(8 << 30) }, 0, "Expected recovery via exception vector");
+  }
   crate::info!("Recovered from 8 GiB data abort");
   unsafe { __test_read(9 << 30) };
   panic!("Expected fatal data abort");

@@ -237,6 +237,11 @@ test_unit:
 	@rustc --edition=2024 -D warnings --test tests/controls.rs -o target/control-tests
 	@target/control-tests
 
+.PHONY: test_entry
+test: test_entry
+test_entry: test_boot test_exceptions
+	@python3 tests/boot_entry.py $(BSP) $(QEMU_BINARY)
+
 test_boot: $(KERNEL_BIN)
 	@python3 tests/boot.py $(QEMU_BINARY) $(TEST_MACHINE) $(KERNEL_BIN) normal
 

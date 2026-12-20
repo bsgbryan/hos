@@ -5,7 +5,7 @@
 // Modified for HOS; based on Rust Raspberry Pi OS Tutorials.
 
 #[unsafe(no_mangle)]
-#[unsafe(link_section = ".text._start_arguments")]
+#[unsafe(link_section = ".hos.identity")]
 pub static BOOT_CORE_ID: u64 = 0;
 
 /// # Safety

@@ -25,6 +25,20 @@ pub(crate) const fn current_el(raw: u64) -> u64 {
   (raw >> 2) & 3
 }
 
+#[derive(Debug, PartialEq, Eq)]
+pub(crate) enum Route { Synchronous, Irq, UnsupportedStack, Fatal }
+
+// Only EL1h can resume. FIQ slots park in assembly; reject those tags
+// defensively here, along with lower-EL origins and malformed tags.
+pub(crate) const fn route(slot: usize) -> Route {
+  match slot {
+    4 => Route::Synchronous,
+    5 => Route::Irq,
+    0 | 1 | 3 => Route::UnsupportedStack,
+    _ => Route::Fatal,
+  }
+}
+
 #[repr(transparent)]
 pub(crate) struct SpsrEL1(pub(crate) u64);
 

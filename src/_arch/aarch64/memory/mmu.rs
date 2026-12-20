@@ -20,7 +20,7 @@ use translation_table::BootTables;
 
 // Zero-initialized BSS. Core 0 is the sole writer until release; thereafter
 // only shared references and hardware walks are permitted.
-static mut TABLES: BootTables = BootTables::EMPTY;
+static mut TABLES: BootTables = BootTables::empty();
 struct El1;
 
 pub fn mmu() -> &'static impl MMU { &El1 }

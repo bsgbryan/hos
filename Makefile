@@ -95,9 +95,10 @@ test_diagnostics:
 
 test_unit: $(host)
 register_io: board_cfg := --cfg 'feature="bsp_$(BSP)"'
+# linker-messages is exempt from -D warnings; reject host linker warnings too.
 $(host):
 	@mkdir -p target
-	rustc --edition=2024 -D warnings --test tests/$@.rs $(board_cfg) -o target/$@-$(BSP)
+	rustc --edition=2024 -D warnings -D linker-messages --test tests/$@.rs $(board_cfg) -o target/$@-$(BSP)
 	@target/$@-$(BSP)
 
 boot := python3 tests/boot.py $(QEMU_BINARY) $(machine)

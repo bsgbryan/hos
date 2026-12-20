@@ -28,7 +28,9 @@ pub(super) struct BootTables {
 }
 
 impl BootTables {
-  pub const EMPTY: Self = Self { leaves: [0; PAGES], root: [0; LINKS] };
+  // Keep static initialization for the kernel without requiring a 64 KiB-aligned
+  // constant in the host executable (Mach-O caps __TEXT alignment at 16 KiB).
+  pub const fn empty() -> Self { Self { leaves: [0; PAGES], root: [0; LINKS] } }
 
   pub fn root_address(&self) -> u64 { self.root.as_ptr() as u64 }
 

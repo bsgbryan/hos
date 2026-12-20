@@ -1,6 +1,6 @@
 // SPDX-License-Identifier: MIT OR Apache-2.0
 
-//! rustc --edition=2024 -D warnings --test tests/descriptors.rs -o target/descriptors
+//! rustc --edition=2024 -D warnings -D linker-messages --test tests/descriptors.rs -o target/descriptors
 //! Host fixtures supply linker bounds, worker guards and frame availability.
 
 #[path = "../src/_arch/aarch64/memory/mmu/descriptor.rs"]
@@ -115,7 +115,9 @@ fn words(tt: &BootTables) -> &[u64] {
 
 fn with_tables(test: impl FnOnce(&mut BootTables) + Send + 'static) {
   std::thread::Builder::new().stack_size(16 << 20).spawn(move || {
-    let mut tables = BootTables::EMPTY;
+    let mut tables = BootTables::empty();
+    assert_eq!(std::ptr::from_ref(&tables).addr() % memory::FRAME_SIZE, 0);
+    assert_eq!(tables.root_address() % memory::FRAME_SIZE as u64, 0);
     test(&mut tables);
   }).unwrap().join().unwrap();
 }

@@ -51,7 +51,8 @@ fn sctlr() -> u64 {
 /// EL1, interrupts masked, identity-mapped PC and stack, immutable tables
 /// published by DSB. Each core installs the same root in its own registers.
 unsafe fn install() -> Result<(), MMUEnableError> {
-  let tables = unsafe { &*(&raw const TABLES) };
+  let ptr = &raw const TABLES;
+  let tables = unsafe { &*ptr };
   let enable = sctlr() | controls::MMU_AND_CACHES;
   unsafe {
     asm!(
@@ -84,7 +85,8 @@ impl MMU for El1 {
     }
 
     let layout = bsp::memory::mmu::virt_mem_layout();
-    let tables = unsafe { &mut *(&raw mut TABLES) };
+    let ptr = &raw mut TABLES;
+    let tables = unsafe { &mut *ptr };
     tables.build(&layout, |address| frames.maps_ram(address, layout.kernel_end))
       .map_err(MMUEnableError::Other)?;
     // Publish before SEV, but write the firmware spin table before installing

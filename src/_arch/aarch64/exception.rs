@@ -18,7 +18,7 @@ const _: () = {
   assert!(offset_of!(ExceptionContext, gpr) == 0);
   assert!(offset_of!(ExceptionContext, lr) == 30 * 8);
   assert!(offset_of!(ExceptionContext, elr_el1) == offset_of!(ExceptionContext, lr) + 8);
-  assert!(size_of::<ExceptionContext>() % 16 == 0);
+  assert!(size_of::<ExceptionContext>().is_multiple_of(16));
 };
 
 global_asm!(

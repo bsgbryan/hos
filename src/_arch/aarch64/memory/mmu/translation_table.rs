@@ -38,7 +38,7 @@ impl BootTables {
     self.root = [0; LINKS];
     layout.validate()?;
     let mut links = [0; LINKS];
-    for (link, bank) in links.iter_mut().zip(self.leaves.chunks_exact(BANK)) {
+    for (link, bank) in links.iter_mut().zip(self.leaves.as_chunks::<BANK>().0) {
       *link = descriptor::table(bank.as_ptr() as u64)?;
     }
     for (index, slot) in self.leaves.iter_mut().enumerate() {

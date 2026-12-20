@@ -6,7 +6,7 @@ Head over to the [Wiki](https://github.com/bsgbryan/hos/wiki) for info and/or if
 
 # Status
 
-HOS runs a cooperative, tickless scheduler on core 0 and three independently sleeping workers on cores 1–3. The Pi 3 and 4 images have been tested in QEMU, not yet on physical boards. `make qemu` starts the existing Docker-based Pi 3 session.
+HOS runs a cooperative, tickless scheduler on core 0 and three independently sleeping workers on cores 1–3. The Pi 3 and 4 images have been tested in QEMU, not yet on physical boards. `make qemu` starts native QEMU (Pi 3 by default; add `BSP=rpi4` for Pi 4).
 
 ## Multicore execution
 
@@ -188,18 +188,20 @@ cargo check --target aarch64-unknown-none-softfloat --features bsp_rpi4
 
 ## Boot validation
 
-Use nightly Rust with `aarch64-unknown-none-softfloat`, `llvm-tools-preview`, and `cargo-binutils` (`rust-objcopy`). The automated boot tests also require Python 3, the device tree compiler (`dtc`) for `test_memory`, and a native `qemu-system-aarch64` with the selected `raspi3b` or `raspi4b` machine.
+Use nightly Rust with `aarch64-unknown-none-softfloat`, `llvm-tools-preview`, and `cargo-binutils` (`rust-objcopy`, `rust-nm`). The automated boot tests also require Python 3, the device tree compiler (`dtc`) for `test_memory`, and a native `qemu-system-aarch64` with the selected `raspi3b` or `raspi4b` machine.
 
 ```sh
+make test_tools        # Native build commands and serial protocol via pseudo-terminals
 make test_unit         # Host Rust tests only
 make test_diagnostics  # Cargo BSP selection checks, no QEMU required
+make test_entry        # Linked boot layout, instruction budgets and repeated exception recovery
 make test_timers       # Separate one-shot timer image (default Pi 3; BSP=rpi4 for Pi 4)
 make test_scheduler    # Cooperative tasks, UART and shared timer wakeups
 make test_memory       # Synthetic FDT and unsupported-handoff boots
 make test_smp          # Concurrent frame ownership, cooperative yields and targeted IPIs
 make test_channels     # Frame round trip, completion wakeups and three-producer stress
 make test_io           # PL011 interrupts, remote writes, timeouts and backpressure
-make test BSP=rpi3     # Host tests, BSP checks and all nine QEMU scenarios
+make test BSP=rpi3     # Host and tool tests, BSP checks and all nine QEMU scenarios
 make test BSP=rpi4     # Same checks for the Pi 4
 ```
 
@@ -228,19 +230,16 @@ make test BSP=rpi4     # Same checks for the Pi 4
 3. With power off, connect a **3.3 V** USB serial adapter: pin 6 to GND, pin 8 (TX) to adapter RX, pin 10 (RX) to adapter TX. Leave adapter power disconnected. Open the serial port at **921600 baud, 8N1**, no flow control or local echo, then power the Pi separately.
 4. Check the board name, EL1, `SMP: online mask 0xf`, verification message, `Memory: FDT` with a plausible nonzero free count, `IRQ: Unmasked` and `HOS ready: UART echo`. Type `HOS42` and Return; expect one echo and a newline. Pause, then send another single byte to check wakeup. Record `Kernel init` over repeated cold boots for a board-specific baseline.
 
-# Setup
+# Native development tools
 
-### Steps to get `make miniterm` working on macOS Sequoia (v15)
+Use GNU Make (including macOS 3.81), the Rust tools above and Python 3.9+ on macOS or Linux. HOS uses Python's standard library; no Docker, Ruby, gems or pip packages are needed. `make` builds `kernel8.img`; Cargo tracks `kernel.ld` directly. `make clean` removes the image and `target/`.
 
-Execute the following from the project root
+- `make check`, `make clippy` and `make doc` check, lint and open private API docs. `make readelf`, `make objdump` and `make nm` use `rust-readobj`, `rust-objdump` and `rust-nm` from cargo-binutils. Override `READELF_BINARY`, `OBJDUMP_BINARY`, `NM_BINARY` or `QEMU_BINARY` as needed.
+- `make miniterm DEV_SERIAL=/dev/cu.usbserial-0001` opens the UART. Linux defaults to `/dev/ttyUSB0`. Choose your actual device and ensure you have read/write permission. Ctrl-C exits. The console retries after adapter removal. macOS uses `IOSSIOSPEED`; the adapter and driver must support 921600 baud.
+- `make chainboot` builds and uploads the selected image, then opens the console. Start with a compatible tutorial chainloader installed, **not** the normal HOS image. Power on when prompted. The loader sends three consecutive `03` hex bytes, accepts a little-endian 32-bit size and replies `OK` before the payload. The request timeout starts at first input; a timeout or invalid reply stops the transfer. Reset the board and rerun after correcting the problem.
+- `make jtagboot JTAG_BOOT_IMAGE=path/to/image` uploads a separately supplied JTAG bootstrap. `make openocd OPENOCD_ARG="-f interface.cfg -f board.cfg"` needs native OpenOCD and probe/board configs. `make gdb` and `make gdb-opt0` build isolated symbol images and launch `gdb-multiarch` (override `GDB` for another AArch64-capable debugger). Connect to your debug server from GDB.
 
-1. `brew install rbenv ruby-build`
-1. `rbenv init`
-1. `rbenv install 3.1.7` (_this matches the version specified in .ruby-version_)
-1. `bundle config build.serialport -- --with-cflags=-Wno-int-conversion` (_to work around a change introduced in Sequoia: [source](https://github.com/hparra/ruby-serialport/issues/74#issuecomment-2368049997)_)
-1. `bundle install`
-
-`make miniterm` should now work!
+`make test_tools` checks both boards' command lines, diagnostics, fragmented handshakes, binary transfer and console restoration. Its host regression budget is 5 seconds for 1 MiB plus a partial chunk over a local PTY; this tests buffering, not USB or board speed. PTYs have no baud clock; the Darwin ioctl arguments are checked with a mock.
 
 # Licensing and contributions
 
@@ -249,3 +248,5 @@ HOS uses [MIT](LICENSE-MIT) or [Apache-2.0](LICENSE-APACHE). Read the [licensing
 # Credit
 
 Thank you to **Andre Richter**, the **Rust Raspberry Pi OS Tutorials contributors**, and **RusPiRo**. Their work helped Bryan Maynard get HOS running on Raspberry Pi. Building our own implementations does not erase that history. See [people, source origins and license notices](THIRD_PARTY.md).
+
+The native build and UART tools replace tutorial-derived Make, Docker, formatting, Ruby test and serial tooling, preserving the chainloader protocol. Historical notices for the removed tools (MIT OR Apache-2.0): Copyright (c) 2019-2023 Andre Richter <andre.o.richter@gmail.com> (test harness), Copyright (c) 2021-2023 Andre Richter <andre.o.richter@gmail.com> (boot test), Copyright (c) 2020-2022 Andre Richter <andre.o.richter@gmail.com> (serial tools and progress patch). The historical path and contributor record remains in `THIRD_PARTY.md`.

@@ -4,135 +4,55 @@
 // Copyright (c) 2025 Bryan Maynard <bsgbryan@gmail.com>
 // Modified for HOS; based on Rust Raspberry Pi OS Tutorials.
 
-//! Architectural virtual memory translation table
-//! 
-//! Only 64KiB granule is supported
-//! 
-//! # Overview
-//! 
-//! Since arch modules are imported into generic modules using the path attribute,
-//! the path of this file is: `crate::memory::translation_table::arch_translation_table`
+//! Arm ARM (DDI 0487), VMSAv8-64, stage 1 lookup with a 64 KiB granule.
+//! T0SZ=32 selects VA[31:29] at L2, VA[28:16] at L3 and a 16-bit offset.
+//! Even an empty 512 MiB bank needs an L2 link: HOS checks for L3 faults.
 
 #[path = "descriptor.rs"]
 mod descriptor;
 
-use crate::{
-  bsp,
-  memory::mmu::{
-    arch_mmu::{
-      mair, Granule512MiB, Granule64KiB
-    }, AccessPermissions, AttributeFields, MemAttributes
-  }
-};
+use super::controls::mair;
+use crate::{common::BootMapping, memory::{FRAME_SIZE, mmu::{BootLayout, VA_BITS}}};
+use descriptor::Memory;
 
-/// A table descriptor for the 512MiB aperature
-/// The output points to the next table
-#[derive(Copy, Clone)]
-#[repr(C)]
-struct TableDescriptor {
-  value: u64,
+const PAGES: usize = (1 << VA_BITS) / FRAME_SIZE;
+const BANK: usize = FRAME_SIZE / size_of::<u64>();
+const LINKS: usize = PAGES / BANK;
+const _: () = assert!(FRAME_SIZE == 65536 && VA_BITS == 32 && LINKS == 8);
+
+// The leaves occupy whole granules, so the short root is aligned too.
+#[repr(C, align(65536))]
+pub(super) struct BootTables {
+  leaves: [u64; PAGES],
+  root: [u64; LINKS],
 }
 
-/// A page descriptor with a 64KiB aperature
-/// The output points to physical memory
-#[derive(Copy, Clone)]
-#[repr(C)]
-struct PageDescriptor {
-  value: u64,
-}
+impl BootTables {
+  pub const EMPTY: Self = Self { leaves: [0; PAGES], root: [0; LINKS] };
 
-trait StartAddr {
-  fn phys_start_addr_u64(&self) -> u64;
-  fn phys_start_addr_usize(&self) -> usize;
-}
+  pub fn root_address(&self) -> u64 { self.root.as_ptr() as u64 }
 
-const NUM_LVL2_TABLES: usize = bsp::memory::mmu::KernelAddrSpace::SIZE >> Granule512MiB::SHIFT;
-
-/// Big monolithic struct for storing the translation tables
-/// Individual levels must be 64 KiB alogned - so lvl3 is put first
-#[repr(C)]
-#[repr(align(65536))]
-pub struct FixedSizeTranslationTable<const NUM_TABLES: usize> {
-  /// Page descriptors; each entry describes a 64 KiB memory window (aperature)
-  lvl3: [[PageDescriptor; 8192]; NUM_TABLES],
-
-  /// Table descriptors; each describes a 512 MiB memory window (aperature)
-  lvl2: [TableDescriptor; NUM_TABLES],
-}
-
-/// A translation table type for kernel space
-pub type KernelTranslationTable = FixedSizeTranslationTable<NUM_LVL2_TABLES>;
-
-// The binary is still identity mapped, so we don't need to convert here
-impl<T, const N: usize> StartAddr for [T; N] {
-  fn   phys_start_addr_u64(&self) -> u64   {self as *const T as u64   }
-  fn phys_start_addr_usize(&self) -> usize {self as *const T as usize }
-}
-
-impl TableDescriptor {
-  /// Create an instance
-  /// Descriptor is invalid by default
-  pub const fn new_zeroed() -> Self { Self { value: 0 } }
-
-  fn from_next_lvl_table_addr(address: usize) -> Result<Self, &'static str> {
-    Ok(Self { value: descriptor::table(address as u64)? })
-  }
-}
-
-impl PageDescriptor {
-  pub const fn new_zeroed() -> Self { Self { value: 0 } }
-
-  fn from_output_addr(address: usize, attrs: &AttributeFields) -> Result<Self, &'static str> {
-    let memory = match attrs.mem_attributes {
-      MemAttributes::CacheableDRAM => descriptor::Memory::Normal(mair::NORMAL),
-      MemAttributes::Device => descriptor::Memory::Device(mair::DEVICE),
-    };
-    let read_only = match attrs.acc_perms {
-      AccessPermissions::ReadOnly => true,
-      AccessPermissions::ReadWrite => false,
-    };
-    let value = descriptor::page(address as u64, memory, read_only, attrs.execute_never)?;
-    Ok(Self { value })
-  }
-}
-
-impl<const NUM_TABLES: usize> FixedSizeTranslationTable<NUM_TABLES> {
-  /// Create an instance
-  pub const fn new() -> Self {
-    // Can't have a zero-sized address space
-    assert!(NUM_TABLES > 0);
-
-    Self {
-      lvl3: [[PageDescriptor::new_zeroed(); 8192]; NUM_TABLES],
-      lvl2: [TableDescriptor::new_zeroed(); NUM_TABLES],
+  /// Build in final storage before translation. On error leave every bank
+  /// disconnected; a retry overwrites all leaves, including holes.
+  pub fn build(&mut self, layout: &BootLayout, mut ram: impl FnMut(usize) -> bool) -> Result<(), &'static str> {
+    self.root = [0; LINKS];
+    layout.validate()?;
+    let mut links = [0; LINKS];
+    for (link, bank) in links.iter_mut().zip(self.leaves.chunks_exact(BANK)) {
+      *link = descriptor::table(bank.as_ptr() as u64)?;
     }
-  }
-
-  /// Iterates over all static translation table entries and fills them
-  /// 
-  /// # Safety
-  /// 
-  /// Modifies a `static mut`; ensure it only happens from here
-  pub unsafe fn populate_tt_entries(&mut self, frames: &crate::memory::Frames) -> Result<(), &'static str> {
-    for (l2_nr, l2_entry) in self.lvl2.iter_mut().enumerate() {
-      *l2_entry = TableDescriptor::from_next_lvl_table_addr(self.lvl3[l2_nr].phys_start_addr_usize())?;
-
-      for (l3_nr, l3_entry) in self.lvl3[l2_nr].iter_mut().enumerate() {
-        let virt_addr =
-          (l2_nr << Granule512MiB::SHIFT)
-          +
-          (l3_nr << Granule64KiB::SHIFT);
-        
-        *l3_entry = match bsp::memory::mmu::virt_mem_layout().virt_addr_properties(virt_addr, frames)? {
-          Some((addr, attrs)) => PageDescriptor::from_output_addr(addr, &attrs)?,
-          None => PageDescriptor::new_zeroed(),
-        };
-      }
+    for (index, slot) in self.leaves.iter_mut().enumerate() {
+      let address = index * FRAME_SIZE;
+      let mapping = layout.classify(address, || ram(address));
+      let pa = address as u64;
+      *slot = match mapping {
+        BootMapping::Unmapped => 0,
+        BootMapping::Code => descriptor::page(pa, Memory::Normal(mair::NORMAL), true, false)?,
+        BootMapping::Ram => descriptor::page(pa, Memory::Normal(mair::NORMAL), false, true)?,
+        BootMapping::Device => descriptor::page(pa, Memory::Device(mair::DEVICE), false, true)?,
+      };
     }
-
+    self.root = links;
     Ok(())
   }
-
-  /// The translation table's base address to be used for programming the MMU
-  pub fn phys_base_address(&self) -> u64 { self.lvl2.phys_start_addr_u64() }
 }

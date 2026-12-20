@@ -4,48 +4,22 @@
 // Copyright (c) 2025 Bryan Maynard <bsgbryan@gmail.com>
 // Modified for HOS; based on Rust Raspberry Pi OS Tutorials.
 
-//! RPi memory management
-//!
-//! The physical memory layout.
-//!
-//! The Raspberry's firmware copies the kernel binary to 0x8_0000. The preceding region will be used
-//! as the boot core's stack.
-//!
-//! +---------------------------------------+
-//! | Unmapped stack guard                  | 0x0
-//! +---------------------------------------+ 0x1_0000
-//! |                                       |                                ^
-//! | Boot-core Stack                       |                                | stack
-//! |                                       |                                | growth
-//! |                                       |                                | direction
-//! +---------------------------------------+
-//! |                                       | code_start @ 0x8_0000
-//! | .text                                 |
-//! | .rodata                               |
-//! | .got                                  |
-//! |                                       |
-//! +---------------------------------------+
-//! |                                       | code_end_exclusive
-//! | .data                                 |
-//! | .bss                                  |
-//! |                                       |
-//! +---------------------------------------+
-//! |                                       |
-//! |                                       |
+//! Pi firmware loads HOS at 0x80000. The stack below it stops at the
+//! page-zero guard; kernel.ld also reserves guard/stack pairs after BSS.
+//! Linker symbols denote boundaries, never objects to read.
 
 pub mod mmu;
 
-use core::cell::UnsafeCell;
-
-// Symbols for the linker script
+// Adjacent sections can share a boundary (stack end == code start).
+// Nonzero-sized statics would let the compiler assume distinct addresses.
 unsafe extern "Rust" {
-  static __boot_core_stack_start: u8;
-  static __boot_core_stack_end_exclusive: u8;
-  static __worker_base: u8;
-  static __kernel_end: u8;
-  static __bss_start: u8;
-  static __code_start:         UnsafeCell<()>;
-  static __code_end_exclusive: UnsafeCell<()>;
+  static __boot_core_stack_start: ();
+  static __boot_core_stack_end_exclusive: ();
+  static __worker_base: ();
+  static __kernel_end: ();
+  static __bss_start: ();
+  static __code_start: ();
+  static __code_end_exclusive: ();
 }
 
 // The board's physical memory map
@@ -87,21 +61,8 @@ pub(crate) fn kernel_end() -> usize { &raw const __kernel_end as usize }
 
 pub(crate) const RAM_LIMIT: usize = map::mmio::START;
 
-/// Start page address of the code segment
-/// 
-/// # Safety
-/// 
-/// Value is provided by the linker script and must be trusted as-is
-#[inline(always)]
-fn code_start() -> usize { unsafe { __code_start.get() as usize } }
-
-/// Exclusive end page address of the code segment
-/// 
-/// # Safety
-/// 
-/// Value is provided by the linker script and must be trusted as-is
-#[inline(always)]
-fn code_end_exclusive() -> usize { unsafe { __code_end_exclusive.get() as usize } }
+fn code_start() -> usize { &raw const __code_start as usize }
+fn code_end_exclusive() -> usize { &raw const __code_end_exclusive as usize }
 
 /// Check the live stack and representative EL1 translations, not just the layout description.
 pub fn verify_boot_layout() -> Result<(), &'static str> {

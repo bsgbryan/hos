@@ -57,8 +57,7 @@ pub enum Action {
   Left,
   /// Positive X.
   Right,
-  /// Use an adjacent object in the adventure world.
-  #[cfg(any(feature = "adventure", test))]
+  /// Use an adjacent object in the adventure world; stationary in the headless world.
   Interact,
 }
 
@@ -258,9 +257,8 @@ impl<'a> Game<'a> {
     self.ticks = self.ticks.checked_add(1).ok_or(Error::Ticks)?;
     let velocity = self.world.get_mut::<Velocity>(self.player).unwrap();
     *velocity = match action {
-      #[cfg(any(feature = "adventure", test))]
-      Action::Interact => Velocity(0, 0),
-      Action::Idle => Velocity(0, 0), Action::Left => Velocity(-SPEED, 0),
+      Action::Idle | Action::Interact => Velocity(0, 0),
+      Action::Left => Velocity(-SPEED, 0),
       Action::Right => Velocity(SPEED, 0), Action::Up => Velocity(0, -SPEED),
       Action::Down => Velocity(0, SPEED),
     };

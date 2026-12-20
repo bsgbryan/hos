@@ -3,6 +3,7 @@
 
 import itertools
 import json
+import shutil
 import subprocess
 import tempfile
 import unittest
@@ -16,6 +17,60 @@ def check_kernel(*features):
         command.extend(['--features', ','.join(features)])
     return subprocess.run(command, cwd=Path(__file__).resolve().parents[1],
                           capture_output=True, text=True, timeout=60, check=False)
+
+
+class EditorChecks(unittest.TestCase):
+    root = Path(__file__).resolve().parents[1]
+
+    def command(self, board=None):
+        settings = json.loads((self.root / '.zed/settings.json').read_text())
+        options = settings['lsp']['rust-analyzer']['initialization_options']
+        self.assertEqual(options['cargo']['target'], 'aarch64-unknown-none-softfloat')
+        selected = [f[4:] for f in options['cargo']['features'] if f.startswith('bsp_')]
+        self.assertIn(selected, (['rpi3'], ['rpi4']))
+        command = options['check']['overrideCommand']
+        self.assertEqual([arg for arg in command if arg.startswith('BSP=')], [f'BSP={selected[0]}'])
+        if board is not None:
+            return [f'BSP={board}' if arg.startswith('BSP=') else arg for arg in command]
+        return command
+
+    def test_editor_checks_kernel_and_every_host_harness(self):
+        expected = {p.stem for p in (self.root / 'tests').glob('*.rs')}
+        for board in ('rpi3', 'rpi4'):
+            with self.subTest(board=board):
+                result = subprocess.run(self.command(board), cwd=self.root, capture_output=True, text=True,
+                                        timeout=60, check=False)
+                self.assertEqual(result.returncode, 0, result.stderr + result.stdout)
+                events = list(map(json.loads, result.stdout.splitlines()))
+                self.assertFalse([e for e in events if e['reason'] == 'compiler-message'])
+                targets = [e for e in events if e['reason'] == 'compiler-artifact'
+                           and e['target']['kind'] != ['custom-build']]
+                self.assertEqual({e['target']['name'] for e in targets if e['profile']['test']}, expected)
+                self.assertEqual([e['target']['name'] for e in targets if not e['profile']['test']], ['kernel'])
+                for event in targets:
+                    self.assertIn('bsp_' + board, event['features'])
+                    self.assertEqual('aarch64-unknown-none-softfloat' in Path(event['filenames'][0]).parts,
+                                     not event['profile']['test'])
+
+    def test_editor_reports_both_failures_in_one_pass(self):
+        # Never inject deliberate compiler failures into the working tree.
+        with tempfile.TemporaryDirectory() as directory:
+            root = Path(directory)
+            for name in ('Makefile', 'Cargo.toml', 'Cargo.lock'):
+                shutil.copyfile(self.root / name, root / name)
+            (root / 'src').mkdir()
+            (root / 'tests').mkdir()
+            (root / 'src/main.rs').write_text(
+                '//! Diagnostic probe.\n#![no_std]\n#![no_main]\n'
+                '#[panic_handler] fn panic(_: &core::panic::PanicInfo) -> ! { loop {} }\n'
+                'compile_error!("kernel probe");\n')
+            (root / 'tests/host.rs').write_text('compile_error!("host probe");\n')
+            result = subprocess.run(self.command(), cwd=root, capture_output=True, text=True,
+                                    timeout=60, check=False)
+            self.assertNotEqual(result.returncode, 0)
+            messages = [e['message']['message'] for e in map(json.loads, result.stdout.splitlines())
+                        if e['reason'] == 'compiler-message' and e['message']['level'] in ('warning', 'error')]
+            self.assertCountEqual(messages, ['kernel probe', 'host probe'], result.stderr)
 
 
 class BoardSelection(unittest.TestCase):

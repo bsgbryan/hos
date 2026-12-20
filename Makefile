@@ -50,6 +50,15 @@ doc:
 check clippy:
 	RUSTFLAGS="$(flags)" cargo $@ $(args)
 
+# rust-analyzer needs Cargo JSON from both targets. A single --all-targets
+# invocation would try to compile the host test harnesses without std.
+.PHONY: editor_check editor_kernel editor_host
+editor_check: editor_kernel editor_host
+editor_kernel:
+	@RUSTFLAGS="$(flags)" cargo check --locked --target $(target) --features bsp_$(BSP) --bin kernel --message-format=json
+editor_host:
+	@RUSTFLAGS="-D warnings -D linker-messages" cargo check --locked --target host-tuple --tests --features bsp_$(BSP) --message-format=json
+
 qemu: kernel8.img
 	$(QEMU_BINARY) -M $(machine) -serial stdio -display none -kernel $<
 

@@ -7,6 +7,9 @@
           "features": ["bsp_rpi3"],
           "allTargets": false
         },
+        "check": {
+          "overrideCommand": ["make", "-s", "-k", "editor_check", "BSP=rpi3"]
+        },
         "cfg": {
           "setTest": false
         }

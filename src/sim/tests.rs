@@ -45,6 +45,18 @@ fn controller_mapping_and_fifo_pressure() {
 }
 
 #[test]
+fn shared_interaction_is_stationary_but_recorded_in_the_headless_world() {
+  let mut stores = Stores::default();
+  let mut game = Game::new(&mut stores).unwrap();
+  assert_eq!(Input::key('e'), None);
+  game.step(Action::Right).unwrap();
+  let before = game.state();
+  game.step(Action::Interact).unwrap();
+  assert_eq!(game.state(), State { ticks: before.ticks + 1, ..before });
+  assert_eq!(game.tape().replay().unwrap().1, &[Action::Right, Action::Interact]);
+}
+
+#[test]
 fn rational_clock_never_fires_early_or_accumulates_rounding_error() {
   let mut stores = Stores::default();
   for frequency in [50u32, 51, 1001, 19_200_000, 62_500_000, u32::MAX] {

@@ -65,7 +65,7 @@ The [world](src/adventure.rs) derives terrain, decoration, objects and collision
 ## Development and testing
 
 - [Native development tools](https://github.com/bsgbryan/hos/wiki/Native-development-tools)
-- [Editor and Cargo checks](https://github.com/bsgbryan/hos/wiki/Editor-and-Cargo-checks)
+- [Editor and Cargo checks](https://github.com/bsgbryan/hos/wiki/Editor-and-Cargo-checks). Zed uses `make -s -k editor_check BSP=rpi3` on save. It checks the `no_std` kernel on `aarch64-unknown-none-softfloat` and all six Rust test harnesses on Cargo's native `host-tuple`. One Cargo invocation cannot check both on the bare-metal target, which has no `std` or `test` crate. `-k` reports both sets of errors even if one fails. To select Pi 4 in `.zed/settings.json`, change both `bsp_rpi3` and `BSP=rpi3` to their Pi 4 equivalents. Run `make test_unit` to link and execute the host tests.
 - [Boot validation](https://github.com/bsgbryan/hos/wiki/Boot-validation)
 - [Physical UART smoke test (pending)](https://github.com/bsgbryan/hos/wiki/Physical-UART-smoke-test-%28pending%29)
 

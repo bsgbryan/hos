@@ -23,6 +23,10 @@ Thanks also to [RusPiRo](https://github.com/RusPiRo), credited since `4524fc4`. 
 - [aarch64-cpu 10.0.0](https://crates.io/crates/aarch64-cpu/10.0.0): Copyright (C) 2018-2023 by the respective authors. [tock-registers 0.9.0](https://crates.io/crates/tock-registers/0.9.0): Copyright Tock Contributors 2022. Each offered MIT or Apache-2.0. For MIT distribution include these notices and the permission and warranty text in LICENSE-MIT. For Apache distribution follow section 4 of LICENSE-APACHE.
 - Host tooling, not kernel dependencies: `colorize` and `serialport` ship GPL v2 texts; check exact version terms before bundling. `bindata`, `rexml` (BSD-2-Clause), `json` (Ruby), `racc` (Ruby/BSD-2-Clause), and `ast`, `elftools`, `parallel`, `parser`, `rainbow`, `regexp_parser`, `rubocop`, `rubocop-ast`, `ruby-progressbar`, `unicode-display_width` (MIT) were recorded in the historical `Gemfile.lock`. Do not treat this summary as a license bundle for distributing the gems.
 
+## Current kernel distribution
+
+See the [second audit](PROVENANCE.md) for the build fingerprints and distribution checklist. Thank you to the Rust Project developers and compiler-builtins contributors. The kernel contains Rust `core` (MIT OR Apache-2.0) and compiler-provided memory routines ([compiler-builtins license and LLVM exception](LICENSES/Rust-compiler-builtins.txt)). The two historical Cargo dependencies and the Ruby tooling above are no longer required.
+
 ## Maintaining attribution
 
 Record sources, versions, copied paths and modifications in the same change as an import. Keep upstream notices and add a modification notice where appropriate. Recheck licenses of actual distributed artifacts, including compiler runtime components, firmware, host tools and images. An external build requirement is not automatically part of a kernel distribution. Retain this historical record when removing code; attribution is not a claim of endorsement.

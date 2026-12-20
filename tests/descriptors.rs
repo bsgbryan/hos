@@ -74,8 +74,15 @@ fn stress_address_and_index_fields() {
   }
 }
 
+#[path = "../src/memory/fdt.rs"]
+mod fdt;
+#[path = "../src/memory/physical.rs"]
+mod physical;
+#[path = "../src/display.rs"]
+mod display;
+
 mod memory {
-  pub const FRAME_SIZE: usize = 65536;
+  pub(crate) use crate::physical::{Frames, FRAME_SIZE};
   pub mod mmu { pub(crate) use crate::layout::{BootLayout, VA_BITS}; }
 }
 
@@ -88,6 +95,7 @@ mod smp {
 const PI3: BootLayout = BootLayout {
   code: 0x80000..0xa0000,
   devices: 0x3f00_0000..0x4001_0000,
+  framebuffer: 0..0,
   workers: 0x180000,
   kernel_end: 0x1e0000,
 };
@@ -127,6 +135,9 @@ fn diagnostics_disconnect_old_root_and_allow_retry() {
   with_tables(|tt| {
     assert!(words(tt).iter().all(|&word| word == 0));
     for (bad, reason) in [
+      (BootLayout { framebuffer: 0x180000..0x200000, ..PI3 }, "Invalid framebuffer region"),
+      (BootLayout { framebuffer: 0x3eff0000..0x3f010000, ..PI3 }, "Invalid framebuffer region"),
+      (BootLayout { framebuffer: 0x3c000004..0x3c100000, ..PI4 }, "Boot layout is not frame aligned"),
       (BootLayout { workers: 1, ..PI3 }, "Boot layout is not frame aligned"),
       (BootLayout { code: 0..65536, ..PI3 }, "Invalid boot region order"),
       (BootLayout { kernel_end: 0x4000_0000, ..PI3 }, "Invalid boot region order"),
@@ -187,6 +198,154 @@ fn full_build_budget() {
     eprintln!("host full build: {elapsed:?}, {probes} RAM probes");
     assert!(elapsed.as_millis() < 250, "host full build exceeded 250 ms: {elapsed:?}");
   });
+}
+
+fn reply(bus: u32, pitch: u32, size: u32) -> ([u32; 31], [u32; 7]) {
+  let mode = [124, 0x80000000,
+    0x48003, 8, 0x80000008, 768, 624,
+    0x48004, 8, 0x80000008, 768, 624,
+    0x48005, 4, 0x80000004, 32,
+    0x48006, 4, 0x80000004, 1,
+    0x48009, 8, 0x80000008, 0, 0,
+    0x40001, 8, 0x80000008, bus, size, 0];
+  (mode, [28, 0x80000000, 0x40008, 4, 0x80000004, pitch, 0])
+}
+
+fn inventory(start: u32, size: u32) -> physical::Frames {
+  let bytes: Vec<_> = [2u32, 0x54410001, 4, 0x54410002, size, start, 0, 0]
+    .into_iter().flat_map(u32::to_le_bytes).collect();
+  physical::discover(&bytes, 0x100, PI3.kernel_end, PI4.devices.start).unwrap()
+}
+
+#[test]
+fn framebuffer_request_and_malformed_response_diagnostics() {
+  let frames = physical::Frames::empty();
+  let (mode, stride) = reply(0xfc10_0000, 3072, 3072 * 624);
+  let mut request = mode;
+  request[1] = 0;
+  for i in [4, 9, 14, 18, 22] { request[i] &= 0xff; }
+  request[27..30].copy_from_slice(&[4, 65536, 0]);
+  assert_eq!(display::MODE, request);
+  assert_eq!(display::PITCH, [28, 0, 0x40008, 4, 0, 0, 0]);
+  let mut layout = PI3;
+  for i in 0..31 {
+    if i == 28 || i == 29 { continue; }
+    let mut bad = mode;
+    bad[i] ^= 1;
+    let error = display::validate(&bad, &stride, &mut layout, &frames).err().unwrap();
+    assert_eq!(error, match i {
+      0 | 1 | 30 => "Invalid framebuffer property response",
+      5 | 6 | 10 | 11 | 15 | 19 | 23 | 24 => "Expected 768x624 RGB32 at offset zero",
+      _ => "Missing or malformed framebuffer property tag",
+    }, "mode word {i}");
+  }
+  for i in 0..7 {
+    let mut bad = stride;
+    bad[i] ^= 1;
+    assert!(display::validate(&mode, &bad, &mut layout, &frames).is_err());
+  }
+  for (bus, pitch, size) in [
+    (0, 3072, 3072 * 624), (0xc0080000, 3072, 3072 * 624),
+    (0x7e000000, 3072, 3072 * 624), (0xfc100002, 3072, 3072 * 624),
+    (0x3ef00000, 3072, 3072 * 624), (0xfff00000, 3072, 3072 * 624),
+    (0xfc100000, 3072, u32::MAX), (0xfc100000, 3072, 3072 * 624 - 1),
+    (0xfc100000, 3068, 3072 * 624), (0xfc100000, 3073, 4096 * 624),
+    (0xfc100000, u32::MAX - 3, u32::MAX), (0xfc100000, 0, 0),
+  ] {
+    let (bad, pitch) = reply(bus, pitch, size);
+    assert!(display::validate(&bad, &pitch, &mut layout, &frames).is_err(), "{bus:#x}");
+  }
+  assert_eq!(layout.framebuffer, 0..0);
+}
+
+#[test]
+fn packed_scanout_may_end_exactly_at_board_limit() {
+  let frames = inventory(0, 0x3c00_0000);
+  for (mut layout, limit) in [(PI3, 0x3f00_0000usize), (PI4, 0x4000_0000)] {
+    let base = limit - 3072 * 624;
+    let (mut mode, stride) = reply(base as u32, 3072, 3072 * 624);
+    mode[29] += 1;
+    assert!(display::validate(&mode, &stride, &mut layout, &frames).is_err());
+    assert_eq!(layout.framebuffer, 0..0);
+    mode[29] -= 1;
+    let fb = display::validate(&mode, &stride, &mut layout, &frames).unwrap();
+    assert_eq!(fb.pixel(0, 0), Some(base));
+    assert_eq!(fb.pixel(767, 623), Some(limit - 4));
+    assert_eq!(layout.framebuffer.end, limit);
+    layout.validate().unwrap();
+  }
+}
+
+#[test]
+fn framebuffer_rejects_even_one_allocatable_page_in_rounded_allocation() {
+  let (mode, stride) = reply(0x3c10_fffc, 3072, 0x200008);
+  for page in 0x3c10..=0x3c31 {
+    let mut layout = PI4;
+    let mut frames = inventory(page << 16, 65536);
+    assert_eq!(display::validate(&mode, &stride, &mut layout, &frames).err(),
+      Some("Framebuffer overlaps allocatable RAM"));
+    assert_eq!(layout.framebuffer, 0..0);
+    assert_eq!(frames.take(), Some((page as usize) << 16));
+  }
+}
+
+#[test]
+fn framebuffer_device_pages_and_allocator_exhaustion_on_both_boards() {
+  with_tables(|tt| {
+    for (mut layout, bus) in [(PI3, 0x3c10_0004), (PI4, 0xfc10_0004)] {
+      let mut frames = inventory(0, 0x3c00_0000);
+      let (mode, stride) = reply(bus, 4096, 4096 * 624);
+      let fb = display::validate(&mode, &stride, &mut layout, &frames).unwrap();
+      assert_eq!(layout.framebuffer, 0x3c10_0000..0x3c38_0000);
+      tt.build(&layout, |a| frames.maps_ram(a, layout.kernel_end)).unwrap();
+      for i in 0x3c00..0x3f00 {
+        let expected = if (0x3c10..0x3c38).contains(&i) { (i as u64) << 16 | MMIO } else { 0 };
+        assert_eq!(words(tt)[i], expected, "page {i:#x}");
+      }
+      for i in layout.kernel_end / 65536..0x3c00 { assert_eq!(frames.take(), Some(i * 65536)); }
+      assert_eq!(frames.take(), None);
+      frames.release(layout.kernel_end);
+      assert_eq!(frames.take(), Some(layout.kernel_end));
+      for (x, y) in [(768, 0), (0, 624), (usize::MAX, 0), (767, usize::MAX)] {
+        assert_eq!(fb.pixel(x, y), None);
+      }
+      let start = std::time::Instant::now();
+      for y in 0..624 {
+        for x in 0..768 {
+          assert_eq!(std::hint::black_box(&fb).pixel(x, y), Some(0x3c10_0004 + y * 4096 + x * 4));
+        }
+      }
+      let elapsed = start.elapsed();
+      eprintln!("Host 479232 padded pixel address checks: {elapsed:?}");
+      assert!(elapsed.as_millis() < 250);
+    }
+  });
+}
+
+#[test]
+fn mailbox_filters_replies_and_bounds_all_waits() {
+  let mut sent = Vec::new();
+  let mut reads = [(0x38, 1 << 31), (0x38, 0), (0x18, 1 << 30), (0x18, 0),
+    (0, 0x1001), (0x18, 0), (0, 0x2008), (0x18, 0), (0, 0x1008)].into_iter();
+  display::exchange(0x1000, |reg| {
+    let (expected, value) = reads.next().unwrap();
+    assert_eq!(reg, expected);
+    value
+  }, |word| sent.push(word)).unwrap();
+  assert_eq!(sent, [0x1008]);
+  assert_eq!(reads.next(), None);
+  for status in [1 << 31, 1 << 30, 0] {
+    let mut polls = 0;
+    let mut sends = 0;
+    let error = display::exchange(0x1000, |reg| {
+      if reg != 0 { polls += 1; }
+      status
+    }, |_| sends += 1);
+    let full = status == 1 << 31;
+    assert_eq!(error, Err(if full { "Framebuffer mailbox full" } else { "Framebuffer mailbox reply timeout" }));
+    assert_eq!(polls, 1_000_000);
+    assert_eq!(sends, usize::from(!full));
+  }
 }
 
 #[test]

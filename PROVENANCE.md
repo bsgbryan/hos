@@ -34,6 +34,15 @@ Host: AArch64 macOS, rustc `1.100.0-nightly (c656540d6 2026-08-21)`, LLVM 23.1.0
 - On each ELF, `rust-nm --undefined-only` and `rust-readobj --needed-libs` showed no unresolved symbols or dynamic libraries. `rust-nm --demangle` showed Rust `core` symbols. The installed `library/core/Cargo.toml` specifies MIT OR Apache-2.0.
 - Rebuilt with `cargo rustc` using the matching Makefile flags, separate output directories and `-- -C link-arg=-Map=…` with absolute map paths. `rust-objcopy --strip-all -O binary` yielded matching hashes. Both maps resolve `memcmp`, `memset` and `memcpy` to Rust's `compiler_builtins` archive. Its manifest declares `MIT AND Apache-2.0 WITH LLVM-exception AND (MIT OR Apache-2.0)`. The [bundled license text](LICENSES/Rust-compiler-builtins.txt) is copied unchanged from the matching rust-src `library/compiler-builtins/LICENSE.txt`.
 
+## v0.24.0 supplement — graphical simulation
+
+The historical v0.18.0 fingerprints above do not describe these builds. Bryan Maynard supplied [Kenney's Micro Roguelike 1.4](THIRD_PARTY.md#micro-roguelike-artwork) (CC0) and requested its use. `tools/kenney.py` repacks the original indexed image with Python's standard library. `make graphics_image` verifies the result and copies the original notice to `target/graphics/<BSP>/Kenney-CC0.txt`. Include that credit alongside graphical builds in addition to the software notices below. This supplement records the art change, not a new audit of the entire release.
+
+| File | SHA-256 |
+| --- | --- |
+| `assets/kenney_micro-roguelike/Tilemap/colored_tilemap_packed.png` | `a3ef37b07dfee7367f17513d0d3ff1256e2cc208af76bd094666b61db69d3812` |
+| `src/kenney.bin` | `cd1bfeabcca2dd8a1223ce0a859b1c3c3bd0f122670e4c9f72c5bf02c7ce5640` |
+
 ## Before distributing
 
 Ship the relevant source and runtime notices alongside the raw image, not just in a Git checkout: [MIT](LICENSE-MIT), [Apache-2.0](LICENSE-APACHE), [third-party credits](THIRD_PARTY.md), and [compiler-builtins terms](LICENSES/Rust-compiler-builtins.txt). Preserve the notices in source distributions. Refresh the inventory for any new version, toolchain, bundled firmware, board files, SDK or host tools. No firmware, physical device, third-party chainloader, or commercial bundle was audited. LTO can obscure origins. Do not treat these checks as an exhaustive license scan or as authority to relicense the tree.

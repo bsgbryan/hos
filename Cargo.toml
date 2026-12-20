@@ -1,7 +1,7 @@
 [package]
 license = "MIT OR Apache-2.0"
 name = "hos"
-version = "0.23.0"
+version = "0.24.0"
 authors = ["Bryan Maynard <bsgbryan@gmail.com>"]
 edition = "2024"
 
@@ -21,6 +21,7 @@ block_test = []
 fs_test = []
 ecs_test = []
 simulation = []
+graphics = ["simulation"]
 sim_test = ["simulation"]
 bsp_rpi3 = []
 bsp_rpi4 = []

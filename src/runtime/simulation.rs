@@ -56,6 +56,8 @@ pub(super) fn task<'a>(uart: &'static dyn All, stores: &'a mut Stores) -> impl F
       line.len = 0;
       writeln!(line, "Simulation paused: {error:?}").unwrap();
     }
+    #[cfg(feature = "graphics")]
+    super::show(game.state(), clock.deadline().is_some());
     if status && line.len == 0 {
       let s = game.state();
       // At most 20 digits per counter and four per bounded map coordinate.

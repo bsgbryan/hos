@@ -81,7 +81,7 @@ nm: kernel
 host := unit register_io descriptors status controls
 boots := test_exceptions test_timers test_scheduler test_memory test_smp test_channels test_io test_block test_fs test_ecs test_sim
 .PHONY: test test_tools test_unit test_diagnostics test_boot $(boots) $(host)
-test: test_tools test_unit test_diagnostics test_boot $(boots) test_entry
+test: test_tools test_unit test_diagnostics test_boot $(boots) test_entry test_graphics
 
 .PHONY: test_entry
 test_entry: test_boot test_exceptions
@@ -89,6 +89,7 @@ test_entry: test_boot test_exceptions
 
 test_tools:
 	python3 -B tools/test_uart.py -v
+	python3 -B tests/kenney_test.py -v
 
 test_diagnostics:
 	python3 tests/bsp_diagnostics.py -v
@@ -121,6 +122,20 @@ test_sim: boot := python3 tests/sim_boot.py $(QEMU_BINARY) $(machine)
 test_sim: mode :=
 test_fs: boot := python3 tests/fs_boot.py $(QEMU_BINARY) $(machine)
 test_fs: mode :=
+
+graphics_out := target/graphics/$(BSP)
+.PHONY: graphics_image graphics test_graphics
+graphics_image:
+	python3 tools/kenney.py --check
+	$(build) --target-dir $(graphics_out) --features graphics
+	$(image) $(graphics_out)/$(elf) $(graphics_out)/kernel8.img
+	cp assets/kenney_micro-roguelike/License.txt $(graphics_out)/Kenney-CC0.txt
+
+graphics: graphics_image
+	$(QEMU_BINARY) -M $(machine) -serial stdio -kernel $(graphics_out)/kernel8.img
+
+test_graphics: graphics_image
+	python3 tests/graphics_boot.py $(QEMU_BINARY) $(machine) $(graphics_out)/kernel8.img
 
 .PHONY: sim
 sim:

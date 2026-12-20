@@ -4,6 +4,8 @@
 
 The current HOS source is offered under [MIT](LICENSE-MIT) **or** [Apache-2.0](LICENSE-APACHE), at the recipient's choice, subject to file-specific and third-party terms. See [the provenance record](THIRD_PARTY.md). Keep applicable notices and license texts with redistributions. Under Apache-2.0, mark changed files and follow section 4, including applicable NOTICE obligations.
 
+Kenney's Micro Roguelike 1.4 artwork in `assets/kenney_micro-roguelike/`, the repacked art in `src/kenney.bin` and its embedded copy in graphical images retain the [upstream CC0 dedication](assets/kenney_micro-roguelike/License.txt). The kernel's software terms do not replace it. See [artwork credits](THIRD_PARTY.md#micro-roguelike-artwork).
+
 This policy does not revoke prior grants. People may continue to use earlier permissive releases commercially under their existing terms. A copyright line, rewrite, Git commit, or absence of dependencies does not prove sole ownership.
 
 ## New, separately licensed components

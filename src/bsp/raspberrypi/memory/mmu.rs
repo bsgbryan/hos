@@ -13,6 +13,7 @@ pub(crate) fn virt_mem_layout() -> BootLayout {
   BootLayout {
     code: super::code_start()..super::code_end_exclusive(),
     devices: mmio::START..mmio::END_INCLUSIVE + 1,
+    framebuffer: 0..0,
     workers: super::worker_base(),
     kernel_end: super::kernel_end(),
   }

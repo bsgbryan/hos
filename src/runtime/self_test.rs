@@ -34,6 +34,8 @@ pub(super) fn run(
       Step::SleepUntil(at)
     }
   };
+  #[cfg(feature = "graphics")]
+  let mut draw = super::render;
   let mut scheduler = Scheduler::new(&READY, clock, [
     Task::new(budget, echo),
     Task::new(budget, completions),
@@ -43,6 +45,8 @@ pub(super) fn run(
     Task::new(budget, ecs),
     Task::new(1, &mut first), // Deliberately exceed this budget with a log message.
     Task::new(budget, &mut second),
+    #[cfg(feature = "graphics")]
+    Task::new(budget, &mut draw),
   ]);
   READY.publish(0b11000000);
   while scheduler.tasks[6].stats.runs < 3 { dispatch(&mut scheduler); }

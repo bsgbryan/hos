@@ -36,6 +36,31 @@ const BLOCK_TASK: usize = 3;
 const FS_TASK: usize = 4;
 const ECS_TASK: usize = 5;
 
+#[cfg(feature = "graphics")]
+use crate::{graphics::Renderer, synchronization::{BootLock, interface::Mutex}};
+
+// Only foreground tasks on core 0 access the canvas, never IRQs or workers.
+#[cfg(feature = "graphics")]
+static SCREEN: BootLock<Renderer> = BootLock::new(Renderer::new());
+
+#[cfg(feature = "graphics")]
+fn show(state: crate::sim::State, playing: bool) {
+  if SCREEN.lock(|screen| screen.submit(state, playing)) {
+    // The scheduler diagnostic image also owns slots 6 and 7.
+    let slot = if cfg!(feature = "scheduler_test") { 8 } else { ECS_TASK + 1 };
+    READY.publish(1 << slot);
+  }
+}
+
+#[cfg(feature = "graphics")]
+fn render() -> scheduler::Step {
+  if SCREEN.lock(|screen| screen.step(crate::display::write)) {
+    scheduler::Step::Yield
+  } else {
+    scheduler::Step::Wait
+  }
+}
+
 pub fn wake_io() { READY.publish(1 << IO_TASK); }
 
 pub fn tx_ready() {
@@ -120,6 +145,8 @@ pub fn run(uart: &'static dyn All) -> ! {
 
   #[cfg(not(feature = "scheduler_test"))]
   {
+    #[cfg(feature = "graphics")]
+    let mut draw = render;
     let mut scheduler = Scheduler::new(&READY, clock, [
       Task::new(budget, &mut echo),
       Task::new(budget, &mut completions),
@@ -127,9 +154,13 @@ pub fn run(uart: &'static dyn All) -> ! {
       Task::new(budget, &mut block),
       Task::new(budget, &mut fs),
       Task::new(budget, &mut ecs),
+      #[cfg(feature = "graphics")]
+      Task::new(budget, &mut draw),
     ]);
     #[cfg(feature = "simulation")]
     crate::info!("Simulation: g play, p pause, r reset, wasd move, ? status");
+    #[cfg(feature = "graphics")]
+    wake_console();
     crate::info!("HOS ready: UART echo");
     loop { dispatch(&mut scheduler); }
   }

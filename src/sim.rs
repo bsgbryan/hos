@@ -108,6 +108,12 @@ const WALLS: [Body; 2] = [
   Body { x: 10 * UNIT, y: 12 * UNIT, width: 8 * UNIT, height: UNIT },
 ];
 
+#[cfg(any(feature = "graphics", test))]
+pub(crate) fn wall(col: i32, row: i32) -> bool {
+  let tile = Body::player(col * UNIT, row * UNIT);
+  WALLS.iter().any(|wall| tile.overlaps(*wall))
+}
+
 /// Caller-owned component storage. Reuse after the previous game is dropped.
 #[derive(Default)]
 pub struct Stores {

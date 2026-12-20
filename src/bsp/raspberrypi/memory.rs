@@ -55,6 +55,9 @@ pub(super) mod map {
   }
 }
 
+#[cfg(feature = "graphics")]
+pub(crate) const MAILBOX: usize = map::mmio::START + 0xb880;
+
 // Primary SDHCI, where QEMU routes the SD slot on both machines.
 pub(crate) const SDHCI: usize = map::mmio::START + 0x0030_0000;
 

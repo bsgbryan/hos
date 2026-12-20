@@ -27,6 +27,12 @@ Thanks also to [RusPiRo](https://github.com/RusPiRo), credited since `4524fc4`. 
 
 See the [second audit](PROVENANCE.md) for the build fingerprints and distribution checklist. Thank you to the Rust Project developers and compiler-builtins contributors. The kernel contains Rust `core` (MIT OR Apache-2.0) and compiler-provided memory routines ([compiler-builtins license and LLVM exception](LICENSES/Rust-compiler-builtins.txt)). The two historical Cargo dependencies and the Ruby tooling above are no longer required.
 
+## Micro Roguelike artwork
+
+**[Kenney](https://www.kenney.nl/)** created and distributed [Micro Roguelike](https://kenney.nl/assets/micro-roguelike) 1.4 under [CC0 1.0](https://creativecommons.org/publicdomain/zero/1.0/). Bryan Maynard supplied the pack. HOS retains the original [notice](assets/kenney_micro-roguelike/License.txt), [sheet notes](assets/kenney_micro-roguelike/Tilesheet.txt) and [packed color PNG](assets/kenney_micro-roguelike/Tilemap/colored_tilemap_packed.png). Unlike the spaced sheet, the packed sheet has no gutters.
+
+[The converter](tools/kenney.py) rearranges the 16×10 grid into 160 consecutive 8×8 tiles and pads the RGBA palette in `src/kenney.bin`. The `graphics` image embeds this art; ordinary and headless simulation images do not. HOS selects walls (1, 66), ground details (68, 69) and the player (5) for its own simulation layout. Kenney's sample scene is not used. Credit is appreciated, not required by CC0.
+
 ## Maintaining attribution
 
 Record sources, versions, copied paths and modifications in the same change as an import. Keep upstream notices and add a modification notice where appropriate. Recheck licenses of actual distributed artifacts, including compiler runtime components, firmware, host tools and images. An external build requirement is not automatically part of a kernel distribution. Retain this historical record when removing code; attribution is not a claim of endorsement.

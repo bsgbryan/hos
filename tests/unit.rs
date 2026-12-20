@@ -35,6 +35,8 @@ mod block;
 mod ecs;
 #[path = "../src/sim.rs"]
 mod sim;
+#[path = "../src/graphics.rs"]
+mod graphics;
 #[path = "../src/fs.rs"]
 mod fs;
 #[path = "../src/io.rs"]

@@ -76,7 +76,7 @@ unsafe fn install() -> Result<(), MMUEnableError> {
 impl MMU for El1 {
   fn is_enabled(&self) -> bool { sctlr() & controls::MMU != 0 }
 
-  unsafe fn enable_mmu_and_caching(&self, frames: &Frames) -> Result<(), MMUEnableError> {
+  unsafe fn enable_mmu_and_caching(&self, frames: &Frames, layout: &super::BootLayout) -> Result<(), MMUEnableError> {
     if unlikely(self.is_enabled()) { return Err(MMUEnableError::AlreadyEnabled); }
     let features: u64;
     unsafe { asm!("mrs {}, id_aa64mmfr0_el1", out(reg) features, options(nostack, preserves_flags)) };
@@ -84,10 +84,9 @@ impl MMU for El1 {
       return Err(MMUEnableError::Other("Translation granule not supported by hardware"));
     }
 
-    let layout = bsp::memory::mmu::virt_mem_layout();
     let ptr = &raw mut TABLES;
     let tables = unsafe { &mut *ptr };
-    tables.build(&layout, |address| frames.maps_ram(address, layout.kernel_end))
+    tables.build(layout, |address| frames.maps_ram(address, layout.kernel_end))
       .map_err(MMUEnableError::Other)?;
     // Publish before SEV, but write the firmware spin table before installing
     // the null guard on this core.

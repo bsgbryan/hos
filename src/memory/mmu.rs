@@ -33,7 +33,7 @@ pub mod interface {
     /// # Safety
     /// Boot core only, at EL1 with interrupts masked, before releasing workers
     /// or issuing any frames. The current PC and stack must survive the switch.
-    unsafe fn enable_mmu_and_caching(&self, frames: &crate::memory::Frames) -> Result<(), super::MMUEnableError>;
+    unsafe fn enable_mmu_and_caching(&self, frames: &crate::memory::Frames, layout: &super::BootLayout) -> Result<(), super::MMUEnableError>;
     fn is_enabled(&self) -> bool;
   }
 }

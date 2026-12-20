@@ -20,10 +20,14 @@ pub mod channel;
 mod common;
 mod console;
 mod cpu;
+#[cfg(feature = "graphics")]
+mod display;
 mod driver;
 pub mod ecs;
 mod exception;
 pub mod fs;
+#[cfg(feature = "graphics")]
+mod graphics;
 mod interrupt;
 pub mod io;
 pub mod memory;
@@ -46,14 +50,26 @@ extern "C" fn kernel_init(firmware: usize) -> ! {
   // SAFETY: x0 is the trusted firmware handoff, consumed before page zero disappears.
   let frames = unsafe { memory::discover(firmware) };
   let source = frames.source;
+  let layout = bsp::memory::mmu::virt_mem_layout();
+  // Pre-translation panics cannot print. On failure boot without the aperture
+  // just far enough to report the specific mailbox error on the UART.
+  #[cfg(feature = "graphics")]
+  let (layout, framebuffer) = {
+    let mut layout = layout;
+    // SAFETY: sole mailbox owner, before translation and worker release.
+    let result = unsafe { display::negotiate(&mut layout, &frames) };
+    (layout, result)
+  };
 
   // The boot core has exclusive access until the tables and drivers are published.
   unsafe {
-    memory::mmu::mmu().enable_mmu_and_caching(&frames).expect("MMU initialization failed");
+    memory::mmu::mmu().enable_mmu_and_caching(&frames, &layout).expect("MMU initialization failed");
     bsp::driver::init().expect("BSP initialization failed");
   }
   memory::install(frames);
   driver::driver_manager().init_drivers();
+  #[cfg(feature = "graphics")]
+  framebuffer.and_then(display::activate).expect("Framebuffer initialization failed");
 
   let (level, name) = exception::current_privilege_level();
   assert!(level == exception::PrivilegeLevel::Kernel, "Expected EL1");
@@ -77,7 +93,7 @@ extern "C" fn kernel_init(firmware: usize) -> ! {
   }
   let stats = memory::frame_stats();
   info!("Memory: {} | {} free, {} reserved (64 KiB frames) | guard verified", source, stats.free, stats.reserved);
-  bsp::memory::mmu::virt_mem_layout().print_layout();
+  layout.print_layout();
   exception::asynchronous::print_state();
   info!("Architectural timer resolution: {} ns", time::time_manager().resolution().as_nanos());
   driver::driver_manager().enumerate();

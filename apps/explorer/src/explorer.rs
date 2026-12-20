@@ -10,6 +10,10 @@ use crate::{
   reader::{Page, Reader},
 };
 
+#[cfg(any(feature = "desktop", test))]
+#[path = "desktop.rs"]
+pub(crate) mod desktop;
+
 const SLOTS: usize = 30;
 const COLS: usize = 6;
 
@@ -90,6 +94,12 @@ pub(crate) struct Village {
   pub door: usize,
   pub place: Place,
   pub counters: [usize; 7],
+  pub phases: [desktop::Phase; desktop::REGISTRY.len()],
+  pub launches: u32,
+  pub failures: u32,
+  pub failure: Option<&'static str>,
+  pub apps: bool,
+  pub storage_locked: bool,
   pub remember: bool,
   pub quick: bool,
   pub bright: bool,
@@ -100,6 +110,8 @@ pub(crate) struct Village {
 #[cfg(any(feature = "desktop", test))]
 impl Village {
   pub const START: Self = Self { door: 0, place: Place::Home, counters: [0; 7],
+    phases: [desktop::Phase::Ready; desktop::REGISTRY.len()], launches: 0, failures: 0,
+    failure: None, apps: false, storage_locked: false,
     remember: false, quick: false, bright: false, swapped: false, available: true };
 
   pub fn walk(&mut self, key: char) {
@@ -112,7 +124,7 @@ impl Village {
       's' if self.door == 4 => self.door = 2,
       'a' => self.door &= !1, 'd' => self.door |= 1,
       'w' => self.door &= !2, 's' => self.door |= 2,
-      'e' => self.place = [Library, Workshop, Arcade, Observatory, Settings][self.door],
+      'e' => self.place = desktop::REGISTRY[self.door].place,
       _ => {}
     }
   }
@@ -271,7 +283,7 @@ pub(crate) mod pad {
   // Each menu entry binds a visible label to an existing application command.
   #[derive(Clone, Copy, Debug, PartialEq, Eq)]
   enum Choice {
-    EnterLibrary, EnterWorkshop, EnterArcade, EnterObservatory, EnterSettings, SettingsDoor,
+    Enter(u8), SettingsDoor, Applications, Counters, EndGame,
     Home, Inspect, Open, Parent, Refresh, NewFile, NewDirectory, Rename, CopyFile, Move,
     Paste, Delete, Edit, Close, Next, Previous, Play, Save, Load, Reset, Remember, Bright,
     Quick, Clear, Swap, Cancel, DeleteYes, DiscardYes, DropTransfer,
@@ -281,9 +293,9 @@ pub(crate) mod pad {
     fn action(self, swapped: bool) -> (&'static str, char) {
       use Choice::*;
       match self {
-        EnterLibrary => ("Enter Library", 'e'), EnterWorkshop => ("Enter Workshop", 'e'),
-        EnterArcade => ("Enter Arcade", 'e'), EnterObservatory => ("Enter Observatory", 'e'),
-        EnterSettings => ("Enter Settings", 'e'), SettingsDoor => ("Select Settings", 'c'),
+        Enter(door) => (super::desktop::REGISTRY[door as usize].entry, 'e'),
+        Applications => ("Applications", 'a'), Counters => ("Counters", 'a'),
+        EndGame => ("End game", 'Q'), SettingsDoor => ("Select Settings", 'c'),
         Home => ("Return to village", 'q'), Inspect => ("Inspect", 'e'), Open => ("Open", 'e'),
         Parent => ("Parent directory", 'b'), Refresh => ("Refresh", 'r'), NewFile => ("New file", 'f'),
         NewDirectory => ("New directory", 'n'), Rename => ("Rename", 't'), CopyFile => ("Copy file", 'c'),
@@ -316,15 +328,19 @@ pub(crate) mod pad {
         swapped: v.swapped, choices: [Choice::Cancel; 12] };
       match v.place {
         Home => {
-          p.add([C::EnterLibrary, C::EnterWorkshop, C::EnterArcade, C::EnterObservatory, C::EnterSettings][v.door]);
+          p.add(C::Enter(v.door as u8));
           if v.door != 4 { p.add(C::SettingsDoor); }
         }
         Settings => {
           p.title = "Settings";
           for item in [C::Remember, C::Bright, C::Quick, C::Swap, C::Clear] { p.add(item); }
         }
-        Observatory => { p.title = "Observatory"; p.add(C::Refresh); }
-        Arcade => { p.title = "Arcade - paused"; for item in [C::Play, C::Save, C::Load, C::Reset] { p.add(item); } }
+        Observatory => {
+          p.title = "Observatory";
+          p.add(if v.apps { C::Counters } else { C::Applications });
+          p.add(C::Refresh);
+        }
+        Arcade => { p.title = "Arcade - paused"; for item in [C::Play, C::Save, C::Load, C::Reset, C::EndGame] { p.add(item); } }
         Library | Workshop => {
           let item = view.entries[view.selected];
           let writable = v.place == Workshop && view.free.is_some();
@@ -562,7 +578,7 @@ impl<'a> Browser<'a> {
 
   #[cfg(any(feature = "desktop", test))]
   pub fn activate(&mut self, v: Village, marks: &[Bookmark; 2]) -> Op {
-    self.enter(v.place == Place::Workshop);
+    self.enter(desktop::REGISTRY[v.door].access == desktop::Access::Write);
     self.view.quick = v.quick;
     let mark = if v.remember { marks[self.writable as usize] } else { Bookmark::ROOT };
     self.restoring = Some(mark);

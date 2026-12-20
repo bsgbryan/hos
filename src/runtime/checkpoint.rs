@@ -1,7 +1,7 @@
 // SPDX-License-Identifier: MIT OR Apache-2.0
 
 //! One foreground transaction at a time. As with other HOSFS clients, reserve
-//! the single volume and its raw media for this transaction until poll returns.
+//! the single volume and its raw media for this transaction until release is confirmed.
 
 use crate::{
   adventure::{SAVE_SIZE, State}, block::{self, Buffer, Target},
@@ -17,12 +17,18 @@ const IO: &str = "SD READ ERROR";
 const INVALID: &str = "INVALID SAVE";
 const SECTORS: u64 = (32 << 20) / 512;
 
+#[derive(Clone, Copy)]
+pub(super) enum Completion {
+  Released(Outcome),
+  Unreleased,
+}
+
 enum Slot {
   Idle,
   Active(Option<State>),
   RetryUnmount(Outcome),
   Unmounting(Outcome),
-  Ready(Outcome),
+  Ready(Completion),
 }
 
 static SLOT: SpinLock<Slot> = SpinLock::new(Slot::Idle);
@@ -38,7 +44,15 @@ pub(super) fn start(save: Option<State>) -> Submitted {
   result
 }
 
+#[cfg(not(feature = "desktop"))]
 pub(super) fn poll() -> Option<Outcome> {
+  completion().map(|done| match done {
+    Completion::Released(result) => result,
+    Completion::Unreleased => Err("UNMOUNT FAILED"),
+  })
+}
+
+pub(super) fn completion() -> Option<Completion> {
   let mut retry = None;
   let ready = SLOT.lock(|slot| match *slot {
     Slot::Ready(result) => { *slot = Slot::Idle; Some(result) }
@@ -54,7 +68,11 @@ pub(super) fn poll() -> Option<Outcome> {
 }
 
 fn finish(result: Outcome) {
-  SLOT.lock(|slot| *slot = Slot::Ready(result));
+  publish(Completion::Released(result));
+}
+
+fn publish(done: Completion) {
+  SLOT.lock(|slot| *slot = Slot::Ready(done));
   super::wake_console();
 }
 
@@ -80,7 +98,7 @@ fn unmounted(report: fs::Report) {
   match report.result {
     Ok(Value::Done) => finish(result),
     Err(Error::Unmounted) if result.is_err() => finish(result),
-    _ => finish(Err("UNMOUNT FAILED")),
+    _ => publish(Completion::Unreleased),
   }
 }
 

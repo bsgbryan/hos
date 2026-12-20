@@ -298,7 +298,13 @@ fn service_failures_do_not_format_or_retain_leases() {
   d.step();
   reject(fs::Error::Corrupt);
   d.step();
-  assert_eq!(poll(), Some(Err("CORRUPT DISK")));
+  assert!(matches!(checkpoint::completion(), Some(checkpoint::Completion::Released(Err("CORRUPT DISK")))));
+  start(None).unwrap();
+  for _ in 0..3 { d.step(); }
+  d.mounted = false;
+  d.step();
+  assert!(matches!(checkpoint::completion(), Some(checkpoint::Completion::Unreleased)));
+  assert_eq!(poll(), None);
   start(None).unwrap();
   for _ in 0..3 { d.step(); }
   d.mounted = false;

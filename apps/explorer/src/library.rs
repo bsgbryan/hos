@@ -316,7 +316,7 @@ fn reader_header(c: &mut Canvas, v: &View) {
 
 #[cfg(any(feature = "desktop", test))]
 fn village_band(c: &mut Canvas, village: crate::explorer::Village, phase: usize) {
-  use crate::explorer::Place;
+  use crate::explorer::{Place, desktop::REGISTRY};
   let stats = village.place == Place::Observatory;
   let settings = village.place == Place::Settings;
   let (grass, shade, road) = if village.bright {
@@ -340,15 +340,26 @@ fn village_band(c: &mut Canvas, village: crate::explorer::Village, phase: usize)
       c.rect(0, 0, 256, 20, NIGHT);
       c.rect(0, 188, 256, 20, NIGHT);
       if settings {
-        text(c, 104, 6, b"SETTINGS", GOLD);
+        text(c, 104, 6, REGISTRY[4].name.as_bytes(), GOLD);
         text(c, 104, 194, b"Q RETURN", PAPER);
       } else if stats {
-        text(c, 80, 6, b"HOS OBSERVATORY", GOLD);
-        text(c, 56, 194, b"R REFRESH    Q VILLAGE", PAPER);
+        text(c, 80, 6, b"HOS", GOLD);
+        text(c, 104, 6, REGISTRY[3].name.as_bytes(), GOLD);
+        if village.apps {
+          text(c, 8, 194, b"A COUNTERS", JADE);
+          text(c, 134, 194, b"Q VILLAGE", PAPER);
+        } else {
+          text(c, 8, 194, b"A APPS", JADE);
+          text(c, 56, 194, b"R REFRESH    Q VILLAGE", PAPER);
+        }
       } else {
         text(c, 95, 6, b"HOS VILLAGE", GOLD);
         text(c, 192, 6, b"0 ACTIONS", JADE);
-        text(c, 8, 194, b"WASD WALK  C SETTINGS  E ENTER  Q RETURN", PAPER);
+        if let Some(failure) = village.failure {
+          text(c, 8, 194, failure.as_bytes(), ROSE);
+        } else {
+          text(c, 8, 194, b"WASD WALK  C SETTINGS  E ENTER  Q RETURN", PAPER);
+        }
         for y in [86, 170] { c.rect(57, y, 142, 12, road); }
       }
     }
@@ -368,6 +379,33 @@ fn village_band(c: &mut Canvas, village: crate::explorer::Village, phase: usize)
       text(c, 28, 142, if village.swapped { b"Z SWAP    3 OK    1 BACK" } else { b"Z SWAP    1 OK    3 BACK" }, JADE);
       if !village.available { text(c, 104, 160, b"RAM ONLY", GOLD); }
     }
+    14..=16 if stats && village.apps => {
+      if phase == 14 {
+        text(c, 8, 26, b"APPLICATION", GOLD);
+        text(c, 92, 26, b"PHASE", GOLD);
+        text(c, 176, 26, b"RESOURCES", GOLD);
+      }
+      for (i, spec) in REGISTRY.iter().enumerate().skip((phase - 14) * 2).take(2) {
+        let y = 42 + i as i32 * 16;
+        text(c, 8, y, spec.name.as_bytes(), PAPER);
+        text(c, 92, y, village.phases[i].label().as_bytes(), JADE);
+        text(c, 176, y, spec.resources.as_bytes(), PAPER);
+      }
+      if phase == 16 {
+        text(c, 8, 126, b"LAUNCHES", GOLD);
+        number(c, 62, 126, village.launches as usize, PAPER);
+        text(c, 134, 126, b"FAILURES", GOLD);
+        number(c, 188, 126, village.failures as usize, ROSE);
+      }
+    }
+    _ if stats && village.apps => {
+      // Observatory snapshots are taken outside storage and game activity.
+      text(c, 8, 148, b"DISPLAY OWNER", GOLD);
+      text(c, 92, 148, REGISTRY[3].name.as_bytes(), PAPER);
+      if village.storage_locked {
+        text(c, 8, 166, b"STORAGE LOCKED  GAME TIMER OFF", ROSE);
+      } else { text(c, 8, 166, b"STORAGE FREE    GAME TIMER OFF", JADE); }
+    }
     _ if stats => {
       let labels: [&[u8]; 7] = [b"CORES ONLINE", b"UPTIME SEC", b"TIMER HZ", b"64K FRAMES USED",
         b"64K FRAMES FREE", b"UART COMPLETED", b"UART BYTES"];
@@ -379,14 +417,14 @@ fn village_band(c: &mut Canvas, village: crate::explorer::Village, phase: usize)
     }
     _ => {
       let i = phase - 14;
-      let names: [&[u8]; 4] = [b"LIBRARY", b"WORKSHOP", b"ARCADE", b"OBSERVATORY"];
+      let name = REGISTRY[i].name.as_bytes();
       let x = 64 + (i as i32 % 2) * 128;
       let y = 27 + (i as i32 / 2) * 84;
       let focus = village.door == i;
       c.rect(x - 43, y + 14, 86, 45, WOOD);
       for r in 0..5 { c.rect(x - 36 - r * 3, y + r * 4, 72 + r * 6, 4, [EDGE, ROSE, PANEL, NIGHT][i]); }
       c.rect(x - 41, y + 21, 82, 14, NIGHT);
-      text(c, x - names[i].len() as i32 * 3, y + 24, names[i], if focus { GOLD } else { PAPER });
+      text(c, x - name.len() as i32 * 3, y + 24, name, if focus { GOLD } else { PAPER });
       for dx in [-28, 28] {
         c.rect(x + dx - 6, y + 40, 12, 10, GOLD);
         c.rect(x + dx, y + 40, 1, 10, WOOD);
@@ -404,7 +442,7 @@ fn village_band(c: &mut Canvas, village: crate::explorer::Village, phase: usize)
         for r in 0..3 { c.rect(106 - r * 4, 86 + r * 3, 44 + r * 8, 3, JADE); }
         c.rect(100, 95, 56, 16, WOOD);
         c.rect(102, 96, 52, 12, NIGHT);
-        text(c, 104, 98, b"SETTINGS", if focus { GOLD } else { PAPER });
+        text(c, 104, 98, REGISTRY[4].name.as_bytes(), if focus { GOLD } else { PAPER });
         c.rect(120, 109, 16, 16, if focus { GOLD } else { EDGE });
         c.rect(122, 111, 12, 14, NIGHT);
         if focus { c.sprite(124, 123, 5); }
@@ -563,7 +601,7 @@ impl Renderer {
       self.initialized = false;
     } else if self.initialized && let (Some(from), Some(to)) = (old.village, new.village)
       && from.place == crate::explorer::Place::Home && from.place == to.place
-      && from.door < 4 && to.door < 4 && from.bright == to.bright {
+      && from.door < 4 && to.door < 4 && from.bright == to.bright && from.failure == to.failure {
       // Only the sign, door outline and player can differ. Skip the lawn.
       for door in [from.door, to.door] {
         let y = 27 + door / 2 * 84;
@@ -965,6 +1003,84 @@ mod tests {
         assert!(!r.submit(&v));
         assert!(!r.step(|_, _, _| panic!("invalid door scheduled a frame")));
       }
+    }
+  }
+
+  #[test]
+  fn launch_diagnostics_replace_and_restore_the_entire_home_footer() {
+    use crate::explorer::Village;
+    let mut r = Renderer::new();
+    let mut v = View::new();
+    v.village = Some(Village::START);
+    let mut home = vec![0; FRAME];
+    assert!(r.submit(&v));
+    assert_eq!(drain(&mut r, |x, y, color| home[y * 768 + x] = color), (226, FRAME));
+    for failure in ["LAUNCH FAILED: STORAGE UNAVAILABLE", "BUSY"] {
+      v.village = Some(Village { failure: Some(failure), ..Village::START });
+      assert_eq!(render(&mut r, &v), (226, FRAME));
+      check_text(&r.canvas, 8, 194, failure.as_bytes(), ROSE);
+      for y in 188..208 {
+        for x in 0..256 {
+          let pixel = r.canvas.get(x, y);
+          if x >= 8 + failure.len() * 6 { assert_eq!(pixel, NIGHT); }
+          assert!(matches!(pixel, NIGHT | ROSE));
+        }
+      }
+      assert!(!r.submit(&v));
+    }
+    v.village = Some(Village::START);
+    assert!(r.submit(&v));
+    assert_eq!(drain(&mut r, |x, y, color| assert_eq!(color, home[y * 768 + x])), (226, FRAME));
+  }
+
+  #[test]
+  fn observatory_pages_track_lifecycle_snapshots_within_one_frame() {
+    use crate::explorer::{Place, Village, desktop::{Phase, REGISTRY}};
+    let mut r = Renderer::new();
+    let mut v = View::new();
+    let mut obs = Village { place: Place::Observatory, door: 3, ..Village::START };
+    let phases = [Phase::Ready, Phase::Starting, Phase::Active, Phase::Suspended,
+      Phase::Stopping, Phase::Failed, Phase::Unavailable];
+    for turn in 0..=phases.len() {
+      obs.apps = false;
+      v.village = Some(obs);
+      assert_eq!(render(&mut r, &v), (226, FRAME));
+      check_text(&r.canvas, 8, 194, b"A APPS", JADE);
+      // Logical coordinates of the three 3x boot-test samples.
+      for (x, y, ink) in [(80, 6, GOLD), (14, 160, PAPER), (56, 194, PAPER)] {
+        assert_eq!(r.canvas.get(x, y), ink);
+      }
+      if turn == phases.len() { break; }
+      obs.apps = true;
+      obs.phases = core::array::from_fn(|i| phases[(turn + i) % phases.len()]);
+      obs.launches = u32::MAX;
+      obs.failures = u32::MAX;
+      v.village = Some(obs);
+      assert_eq!(render(&mut r, &v), (226, FRAME));
+      for (i, spec) in REGISTRY.iter().enumerate() {
+        let y = 42 + i * 16;
+        let label = obs.phases[i].label();
+        assert!(label.len() <= 11 && spec.resources.len() <= 10);
+        check_text(&r.canvas, 8, y, spec.name.as_bytes(), PAPER);
+        check_text(&r.canvas, 92, y, label.as_bytes(), JADE);
+        check_text(&r.canvas, 176, y, spec.resources.as_bytes(), PAPER);
+      }
+      check_text(&r.canvas, 62, 126, b"4294967295", PAPER);
+      check_text(&r.canvas, 188, 126, b"4294967295", ROSE);
+      check_text(&r.canvas, 92, 148, b"OBSERVATORY", PAPER);
+      check_text(&r.canvas, 8, 166, b"STORAGE FREE    GAME TIMER OFF", JADE);
+      check_text(&r.canvas, 8, 194, b"A COUNTERS", JADE);
+      obs.launches = 1;
+      obs.failures = 0;
+      obs.storage_locked = true;
+      v.village = Some(obs);
+      assert_eq!(render(&mut r, &v), (226, FRAME));
+      check_text(&r.canvas, 62, 126, b"1         ", PAPER);
+      check_text(&r.canvas, 188, 126, b"0         ", ROSE);
+      check_text(&r.canvas, 8, 166, b"STORAGE LOCKED  GAME TIMER OFF", ROSE);
+      obs.storage_locked = false;
+      assert!(!r.submit(&v));
+      assert!(!r.step(|_, _, _| panic!("idle Observatory write")));
     }
   }
 

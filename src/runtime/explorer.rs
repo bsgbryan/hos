@@ -5,7 +5,7 @@
 
 use super::{echo::Echo, scheduler::Step};
 use crate::{channel::Mpsc, console::interface::All, ecs::Store,
-  explorer::{Browser, Object}, fs::{self, Op, Report}, synchronization::interface::Mutex};
+  explorer::Object, fs::{self, Op, Report}, synchronization::interface::Mutex};
 
 static REPLIES: Mpsc<Report, 1> = Mpsc::new();
 
@@ -15,6 +15,10 @@ fn received(report: Report) {
   super::wake_console();
 }
 
+#[cfg(not(feature = "desktop"))]
+use crate::explorer::Browser;
+
+#[cfg(not(feature = "desktop"))]
 fn submit(browser: &mut Browser<'_>, op: Op) {
   if !browser.allows(&op) {
     browser.fail("Read only");
@@ -95,127 +99,88 @@ fn transfer(write: Option<(u64, Option<crate::explorer::Session>)>) -> bool {
 }
 
 #[cfg(feature = "desktop")]
+struct Kernel;
+
+#[cfg(feature = "desktop")]
+impl crate::explorer::desktop::Services for Kernel {
+  fn submit(&mut self, op: Op) -> bool { fs::submit(op, received).is_ok() }
+
+  fn checkpoint(&mut self, save: Option<crate::adventure::State>) -> Result<(), &'static str> {
+    super::checkpoint::start(save)
+  }
+
+  fn counters(&mut self) -> [usize; 7] { counters() }
+}
+
+#[cfg(feature = "desktop")]
 pub(super) fn desktop<'a>(uart: &'static dyn All, store: &'a mut Store<Object>,
                           stores: &'a mut crate::adventure::Stores) -> impl FnMut() -> Step + 'a {
-  use crate::{adventure::{Controls, Game}, explorer::{Bookmark, Place::*, Prompt, Session, View, Village, pad::Pad}, sim::Clock};
+  use crate::explorer::{Session, desktop::{Desktop, Event}};
   let timer = crate::time::time_manager();
-  let mut game = Game::new(stores).expect("arcade schema");
-  let mut clock = Clock::new(timer.frequency().get()).expect("arcade frequency");
-  let mut controls = Controls::default();
-  let mut browser = Browser::new(store).expect("explorer schema");
+  let mut apps = Desktop::new(store, stores, timer.frequency().get());
+  let mut kernel = Kernel;
   let mut replies = REPLIES.receiver().unwrap();
   let mut echo = Echo::default();
-  let mut village = Village::START;
-  let mut pad = Pad::default();
-  let hz = timer.frequency().get();
-  let mut home = View::new();
-  let mut marks = [Bookmark::ROOT; 2];
   let mut session_replies = SESSION_REPLIES.receiver().unwrap();
   let mut generation = 0u64;
   let mut saved = None;
   let mut first = true;
-  let mut pending = false;
   move || {
     if first {
       first = false;
-      pending = transfer(None);
-      village.available = pending;
+      if apps.begin_session() && !transfer(None) { apps.end_session(false); }
     }
     if let Some(mut report) = session_replies.try_recv() {
-      pending = false;
       if report.result.is_err() || report.done != report.request.buffer.sectors().len() {
-        village.available = false;
+        apps.end_session(false);
       } else if report.request.op == crate::block::Op::Read {
-        (generation, saved, village.available) = Session::load(report.request.buffer.sectors());
+        let available;
+        (generation, saved, available) = Session::load(report.request.buffer.sectors());
         if let Some(session) = saved {
-          session.restore(&mut village);
-          marks = session.marks;
+          session.restore(&mut apps.village);
+          apps.marks = session.marks;
         }
+        apps.end_session(available);
       } else {
         generation += 1;
-        saved = Session::capture(village, marks);
-        village.available = generation != u64::MAX;
+        saved = Session::capture(apps.village, apps.marks);
+        apps.end_session(generation != u64::MAX);
       }
     }
     if FAILED.swap(false, core::sync::atomic::Ordering::Relaxed) {
-      clock.pause();
-      pad.release();
+      apps.event(Event::AlarmFailed, timer.now(), &mut kernel);
     }
-    if let Some(result) = super::checkpoint::poll() { controls.finish(&mut game, result); }
-    if let Some(report) = replies.try_recv()
-      && let Some(op) = browser.reply(&mut village, report) { submit(&mut browser, op); }
-    if browser.resume_page() { return Step::Yield; }
-    if village.place == Workshop && pad.panel.is_some_and(|p| p.keyboard) && !browser.view().busy {
-      pad.follow(village, browser.view());
-    }
-    let turn = echo.step(|| {
-      if pending || browser.view().busy || controls.busy() { return None; }
-      // Real input always cancels an outstanding hold before a synthetic step.
-      // Returning None for the synthetic event excludes it from serial echo.
-      let raw = uart.try_read_char();
-      let from_panel = pad.panel.is_some();
-      let action = if let Some(key) = raw {
-        pad.uart(key, village, browser.view(), timer.now(), hz)
-      } else {
-        let button = pad.due(timer.now(), hz)?;
-        pad.button(button, village, browser.view())
+    if let Some(done) = super::checkpoint::completion() {
+      use super::checkpoint::Completion;
+      let event = match done {
+        Completion::Released(result) => Event::Checkpoint(result),
+        Completion::Unreleased => Event::CheckpointLocked,
       };
-      if village.place == Arcade && pad.panel.is_some() { clock.pause(); }
-      let Some(key) = action else { return raw; };
-      match village.place {
-        Home => {
-          village.walk(key);
-          match village.place {
-            Library | Workshop => {
-              let op = browser.activate(village, &marks);
-              submit(&mut browser, op);
-            }
-            Observatory => village.counters = counters(),
-            _ => {}
-          }
-        }
-        Library | Workshop => {
-          let op = if key == 'q' && browser.view().prompt == Prompt::None {
-            browser.suspend(&mut village, &mut marks)
-          } else { browser.desktop_key(key) };
-          if let Some(op) = op { submit(&mut browser, op); }
-          if from_panel { pad.follow(village, browser.view()); }
-        }
-        Settings => Session::settings(&mut village, &mut marks, key),
-        Arcade if key != 'q' => {
-          controls.key(&mut game, &mut clock, timer.now(), key, super::checkpoint::start);
-        }
-        Observatory if key == 'r' => village.counters = counters(),
-        _ if key == 'q' => { clock.pause(); village.place = Home; }
-        _ => {}
-      }
+      apps.event(event, timer.now(), &mut kernel);
+    }
+    if let Some(report) = replies.try_recv() {
+      apps.event(Event::Filesystem(&mut Some(report)), timer.now(), &mut kernel);
+    }
+    if apps.resume_page() { return Step::Yield; }
+    let turn = echo.step(|| {
+      if apps.busy() { return None; }
+      let raw = uart.try_read_char();
+      apps.event(raw.map_or(Event::Repeat, Event::Input), timer.now(), &mut kernel);
       raw
     }, crate::io::echo);
-    if village.place == Arcade && clock.advance(timer.now(), |action| game.step(action)).is_err() {
-      clock.pause();
-    }
-    // Coalesce an echo batch; never persist a partial listing or a draft.
-    if !pending && village.available && !browser.view().busy && !controls.busy() {
-      let current = Session::capture(village, marks);
-      if current != saved {
-        pending = transfer(Some((generation + 1, current)));
-        village.available = pending;
+    apps.event(Event::Timer, timer.now(), &mut kernel);
+    // Coalesce the batch, but never race a mounted volume or a checkpoint.
+    if !apps.busy() && apps.village.available {
+      let current = Session::capture(apps.village, apps.marks);
+      if current != saved && apps.begin_session() && !transfer(Some((generation + 1, current))) {
+        apps.end_session(false);
       }
     }
-    let changed = !pending && !browser.view().busy && super::SCREEN.lock(|screen| match village.place {
-      _ if pad.panel.is_some() => {
-        let mut snapshot = if matches!(village.place, Library | Workshop) { *browser.view() } else { View::new() };
-        snapshot.panel = pad.panel;
-        screen.submit(&snapshot)
-      }
-      Arcade => screen.submit_game(controls.view(&game), clock.deadline().is_some()),
-      Library | Workshop => screen.submit(browser.view()),
-      Home | Observatory | Settings => { home.village = Some(village); screen.submit(&home) }
-    });
-    if changed { super::wake_tasks(1 << (super::ECS_TASK + 1)); }
+    if super::SCREEN.lock(|screen| apps.present(screen)) {
+      super::wake_tasks(1 << (super::ECS_TASK + 1));
+    }
     if turn == Step::Yield { return turn; }
-    let repeat = if pending || browser.view().busy || controls.busy() { None } else { pad.deadline() };
-    match clock.deadline().into_iter().chain(repeat).min() {
+    match apps.deadline() {
       None => Step::Wait,
       Some(at) if at <= timer.now() => Step::Yield,
       Some(at) => Step::SleepUntil(at),

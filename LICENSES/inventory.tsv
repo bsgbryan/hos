@@ -19,6 +19,7 @@ apps/adventure/Cargo.toml	adventure	metadata	-
 apps/adventure/src/adventure.rs	adventure	MIT OR Apache-2.0	a875ee3f6592d52255833109af5adf902a453e9ea51a567200213fc5ea3f8d5b
 apps/adventure/src/scene.rs	adventure	MIT OR Apache-2.0	397c83a9dde86da5a7aa041acbc7071f98a1e7f35a58b1456f9e6b07eec1e0ba
 apps/explorer/Cargo.toml	explorer	metadata	-
+apps/explorer/src/desktop.rs	explorer	MIT OR Apache-2.0	-
 apps/explorer/src/explorer.rs	explorer	MIT OR Apache-2.0	-
 apps/explorer/src/library.rs	explorer	MIT OR Apache-2.0	c4bbf1b73913abd08ca31f46f34c1990236249fc5b9442b28b524cbf18246293
 apps/explorer/src/reader.rs	explorer	MIT OR Apache-2.0	-

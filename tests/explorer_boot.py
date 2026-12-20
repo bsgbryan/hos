@@ -78,7 +78,10 @@ DESKTOP = {
     'draft ab': 'b923564202db766dc1c04df9f42b10aa90765893683f075a1bf8dfaaef0bd8dd',
     'saved ab': '863220f07e8a0fa3d825483c6c891a52ca54f4bec3188e056b819083b915a051',
     'delete prompt': '6ed9a53246728a3eefd84a18681b11e68bd7d23176a36d6b2bb20535731eb958',
-    'arcade actions': 'dc1fe57b1eebae62343f9b75fdedb16fff11be50687d7da307bd7bbe5db38a50',
+    'arcade actions': '3b7a69de892bf4001589cbd7a815f62d3cc3df0831dcfbb1b8e2120221af84d5',
+    'apps suspended': '7ba7c8071737dc8ff13cefdff4987c2859e61a331bf31756bd983fd98fc6fc56',
+    'apps ended': 'd85517188b52279209936b970cb52959326bf50a70d2921da4b65a8729ffbacd',
+    'apps failed': '82f009e96c3ff56d002e5fb31e649eab650e840f112ac51794e65f79fa5ba4f7',
     'play': 'f46dca198a07f4e2c155492cb96a61bb177a3f642c4835b097200c78a9dffa74',
     'swapped': '80f352ed36f73bb3f4be1f97836c83fa67535f6319e276ea0f6f052245c39215',
     'swapped menu': '00b02a73d1c3431f5171cb3885839dfca9630585eabd5ade3131c70f9ff9bcb5',
@@ -88,8 +91,9 @@ DESKTOP = {
     'quick workshop': '62c29572fa21a1852ff1fb47decdf346e2ccf2707af11c092842acc968477c8e',
     'workshop welcome': '297157cca28ee7bc607bc08c8e4904f31299ab3e9c917f7b7e1392c0190ca5a5',
     'page1': FRAMES['page1'], 'page2': FRAMES['page2'],
-    'library': FRAMES['root'], 'workshop': WORKSHOP['root'], 'bad volume': FRAMES['bad volume'],
-    'no media': '7a00d8789f67f5b5d645e811b277ec4bd8c36704d3b6c2a4d826fafb5dc37ec2',
+    'library': FRAMES['root'], 'workshop': WORKSHOP['root'],
+    'invalid disk': '226cae39e64fdea33042d989dda664d51e40b8a52d53cd18582463805816c0b6',
+    'missing disk': '45d0b41c17bb9d040eea6cd7abae10883dd79ed22cc67ada8035a1557354492f',
     'draft q': 'c17166ca47ce3a03e4b59de1c062e58029a34e9c558af088293be8bc0caae8b7',
     'read q': 'caa3cfb5464f29f45cfd2b36bc6bc168f172becb83dd38271b3fb16bd45a9a3d',
     'arcade': '2ef11afcc860e79d1b1e7b4cd85e274884cd96ea9a8ce176d39fa77d62f43299',
@@ -116,6 +120,8 @@ def check_sessions(disk, original, visit):
             or bank[208:210] != b'\x02\0' or saved[:start] != original[:start] or saved[end:] != original[end:]):
         raise RuntimeError('incorrect bookmark, generation or write outside session banks')
     visit([(b'', 'bright library'), (b'e', 'page2'), (b'q', 'bright library')])
+    visit([(b'e', 'page2'), (b'Q', 'bright library')], writes=True)
+    visit([(b'e', 'quick library')])
     damaged = bytearray(saved)
     damaged[start + newest * 512 + 208] ^= 1
     disk.write_bytes(damaged)
@@ -169,6 +175,8 @@ def check_desktop(disk, original, visit):
     visit([(b'', 'home'), (b'enxfmt', 'library'), (b'qd', 'workshop door'), (b'e', 'workshop'),
            (b'qaeqdeq' * 4, 'workshop door'), (b's', 'observatory door'), (b'e', 'stats'),
            (b'r', 'refresh'), (b'qa', 'arcade door'), (b'e', 'arcade')])
+    visit([(b'seqdea', 'apps suspended'), (b'r', 'stats'), (b'a', 'apps suspended'),
+           (b'qae', 'arcade'), (b'022221', 'arcade door'), (b'de01', 'apps ended')])
     # Queue returns behind an edit and a checkpoint. Each subsequent client
     # must see a committed volume, with no input consumed by its predecessor.
     visit([(b'defquiet\neeiq', 'draft q'), (b'\x13qaesdee', 'read q'), (b'qse', 'arcade'),
@@ -180,9 +188,12 @@ def check_desktop(disk, original, visit):
         raise RuntimeError('wrong desktop extents or write outside HOSFS')
     visit([(b'esdee', 'read q'), (b'qsel', 'loaded'), (b'qwdesddxtm', 'reserved'),
            (b'qefquest\nq', 'workshop door')])
-    visit([(b'e', 'no media'), (b'qsekq', 'arcade door')], missing=True)
+    visit([(b'sel', 'loaded'), (b'Qe', 'arcade'), (b'l', 'loaded'),
+           (b'022221e', 'arcade'), (b'l', 'loaded')])
+    visit([(b'e', 'missing disk'), (b'dsea', 'apps failed'), (b'qaekq', 'arcade door')], missing=True)
     disk.write_bytes(bytes(65536) + original[65536:])
-    visit([(b'e', 'bad volume'), (b'qsekq', 'arcade door'), (b'we', 'bad volume')])
+    visit([(b'e', 'invalid disk'), (b'dsea', 'apps failed'), (b'qaekq', 'arcade door'),
+           (b'we', 'invalid disk')])
     disk.write_bytes(original[:65536] + bytes(len(original) - 65536))
     visit([(b'sekq', 'arcade door'), (b'we', 'library'), (b'qce', 'ram'), (b'pti', 'ram enabled')])
     check_sessions(disk, original, visit)

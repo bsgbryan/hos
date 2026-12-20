@@ -274,7 +274,7 @@ pub(crate) struct Controls {
 }
 
 impl Controls {
-  #[cfg(feature = "desktop")]
+  #[cfg(any(feature = "desktop", test))]
   pub fn busy(&self) -> bool { self.busy }
 
   pub fn view(&self, game: &Game<'_>) -> State {

@@ -25,14 +25,22 @@ Run `make desktop` for Pi 3 or `make desktop BSP=rpi4` for Pi 4. Type in the **l
 | Door | What happens inside |
 | --- | --- |
 | Top left: Library | Browse the shared disk read-only. Press `eeee` to read the demo book. |
-| Top right: Workshop | Manage files and edit text. `q` stays literal in names and drafts. Finish or cancel prompts first; save with Ctrl-S or discard with Esc then `Y`. |
+| Top right: Workshop | Manage files and edit text. `q` and `Q` stay literal in names and drafts. Finish or cancel prompts first; save with Ctrl-S or discard with Esc then `Y`. |
 | Bottom left: Arcade | Press `g` to play or resume. Returning home pauses the game and clears queued movement. `k` saves and `l` loads `/quest`, reserved from Workshop changes. |
 | Center: Settings | Press `c` from any village door, then `e`. Change the village palette, opening behavior and session persistence. |
-| Bottom right: Observatory | Inspect online cores, uptime, timer frequency, 64 KiB frame usage and UART activity. Press `r` to sample again. There is no polling timer. |
+| Bottom right: Observatory | Inspect online cores, uptime, timer frequency, 64 KiB frame usage and UART activity. Press `a` to toggle Applications or `r` to return to freshly sampled counters. There is no polling timer. |
 
 Try `de`, type `fNote` then Enter, and press `eei` to write. After Ctrl-S, `qae` takes you to the Library to read the result. The desktop writes to `saves/<BSP>/village.img`, created only when absent. Back it up with QEMU stopped. Do not swap media or share a writable image. The first 128 sectors hold HOSFS; a marker in sector 128 identifies the village disk for Arcade saves. The desktop never formats failed mounts. The standalone `make explorer`, `make workshop` and `make adventure` targets retain their own media and controls.
 
-The applications are linked into one kernel, not isolated processes. One console task routes input and waits for pending storage operations and unmounts before handing off the disk. The renderer shares one 256×208 canvas and writes at most 2,304 physical pixels per turn. `make desktop_image` builds `target/desktop/<BSP>/kernel8.img` with the Kenney CC0 notice and does not create a disk. `make test_desktop` exercises the real QEMU display, serial input and disposable disks. Physical board validation remains pending.
+### Switching applications
+
+`q` suspends Arcade in memory; re-enter and press `g` to continue. `Q` (or **End game** in Actions) ends that game without touching `/quest`. In either browser, `q` keeps a bookmark if Remember session is on; `Q` clears that browser's bookmark. Neither key bypasses an editor prompt. Settings and Observatory simply return home.
+
+Try `seqdea` from the Library door: enter Arcade, suspend it, then inspect Applications in the Observatory. Each row shows a lifecycle state and **declared** services, not current usage. Ready apps can start fresh, suspended apps retain a game or bookmark, and only one app is active. Starting and stopping cover asynchronous work. A failed mount returns home with a diagnostic; press `e` to retry or walk to another door. An unavailable app could not initialize this boot. Launch and failure counts reset on reboot.
+
+A static registry keeps the existing door numbers and restricts Library to reads, Workshop to checked edits, Arcade to checkpoints and game time, Observatory to counters and Settings to preferences. These are cooperative checks in one linked kernel, not dynamic loading or process isolation. One console task routes events to the foreground app and reuses the browser and game worlds. Only held input or a playing game needs a desktop alarm.
+
+Session writes wait until the browser unmounts or the checkpoint finishes. A failed browser unmount keeps ownership for a retry; a failed checkpoint unmount locks storage until reboot rather than risk a conflicting write. The Observatory shows that lock separately from declared capabilities. The renderer shares one 256×208 canvas and writes at most 2,304 physical pixels per turn. `make desktop_image` builds `target/desktop/<BSP>/kernel8.img` with the Kenney CC0 notice and does not create a disk. `make test_desktop` exercises the real QEMU display, serial input and disposable disks. Physical board validation remains pending.
 
 ### Use the desktop like a controller
 

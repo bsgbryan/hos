@@ -260,6 +260,8 @@ fn footer(c: &mut Canvas, v: &View) {
       Prompt::Edit => b"Ctrl-S Save  Ctrl-B/F Move  Esc Exit",
       Prompt::None if menu => b"E Open  T Rename  C Copy  M Move  X Del",
       Prompt::None if v.mode == Mode::Reader => b"A/D Page  I Edit text  B Close",
+      Prompt::None if v.quick && v.carrying => b"E Open  B Parent  V Paste  Esc Cancel",
+      Prompt::None if v.quick => b"WASD Move E Open B Back N Door F File",
       Prompt::None if v.carrying => b"E Menu  B Parent  V Paste  Esc Cancel",
       Prompt::None => b"WASD Move E Menu B Back N Door F File",
     };
@@ -293,6 +295,7 @@ fn footer(c: &mut Canvas, v: &View) {
   };
   text(c, if menu { 66 } else { 8 }, 187, status, ink);
   let controls: &[u8] = match v.mode {
+    Mode::Room if v.quick => b"WASD Move  E Open  B Parent  R Refresh",
     Mode::Room => b"WASD Move  E Menu  B Parent  R Refresh",
     Mode::Menu if selected(v).is_some_and(|i| i.kind == Kind::Directory) => b"> E Enter     B Close",
     Mode::Menu => b"> E Open      B Close",
@@ -313,30 +316,55 @@ fn reader_header(c: &mut Canvas, v: &View) {
 
 #[cfg(any(feature = "desktop", test))]
 fn village_band(c: &mut Canvas, village: crate::explorer::Village, phase: usize) {
-  let stats = village.place == crate::explorer::Place::Observatory;
+  use crate::explorer::Place;
+  let stats = village.place == Place::Observatory;
+  let settings = village.place == Place::Settings;
+  let (grass, shade, road) = if village.bright {
+    (0x70b75c, 0x498740, 0x86c6ee)
+  } else {
+    (0x486737, 0x355329, BRASS)
+  };
   match phase {
     0..=12 => {
       let y = phase as i32 * 16;
-      c.rect(0, y, 256, 16, if stats { PANEL } else { 0x486737 });
-      if !stats {
+      c.rect(0, y, 256, 16, if stats || settings { PANEL } else { grass });
+      if !stats && !settings {
         for x in (0..256).step_by(16) {
           c.rect(x + y / 2 % 16, y + 5, 2, 3, JADE);
-          c.rect(x + 3, y + 7, 2, 2, 0x355329);
+          c.rect(x + 3, y + 7, 2, 2, shade);
         }
-        c.rect(120, y, 16, 16, BRASS);
+        c.rect(120, y, 16, 16, road);
       }
     }
     13 => {
       c.rect(0, 0, 256, 20, NIGHT);
       c.rect(0, 188, 256, 20, NIGHT);
-      if stats {
+      if settings {
+        text(c, 104, 6, b"SETTINGS", GOLD);
+        text(c, 104, 194, b"Q RETURN", PAPER);
+      } else if stats {
         text(c, 80, 6, b"HOS OBSERVATORY", GOLD);
         text(c, 56, 194, b"R REFRESH    Q VILLAGE", PAPER);
       } else {
         text(c, 95, 6, b"HOS VILLAGE", GOLD);
-        text(c, 26, 194, b"WASD WALK    E ENTER    Q RETURN", PAPER);
-        for y in [86, 170] { c.rect(57, y, 142, 12, BRASS); }
+        text(c, 8, 194, b"WASD WALK  C SETTINGS  E ENTER  Q RETURN", PAPER);
+        for y in [86, 170] { c.rect(57, y, 142, 12, road); }
       }
+    }
+    14..=16 if settings => {
+      let rows: [(&[u8], bool); 3] = [
+        (b"P REMEMBER SESSION", village.remember),
+        (b"T BRIGHT VILLAGE", village.bright),
+        (b"I QUICK OPEN", village.quick),
+      ];
+      let (label, enabled) = rows[phase - 14];
+      let y = 40 + (phase as i32 - 14) * 28;
+      text(c, 28, y, label, PAPER);
+      text(c, 204, y, if enabled { b"ON" } else { b"OFF" }, if enabled { JADE } else { GOLD });
+    }
+    _ if settings => {
+      text(c, 28, 124, b"X CLEAR BOOKMARKS", ROSE);
+      if !village.available { text(c, 104, 160, b"RAM ONLY", GOLD); }
     }
     _ if stats => {
       let labels: [&[u8]; 7] = [b"CORES ONLINE", b"UPTIME SEC", b"TIMER HZ", b"64K FRAMES USED",
@@ -364,8 +392,21 @@ fn village_band(c: &mut Canvas, village: crate::explorer::Village, phase: usize)
       c.rect(x - 9, y + 37, 18, 22, if focus { GOLD } else { EDGE });
       c.rect(x - 7, y + 39, 14, 20, NIGHT);
       // The sprite extends six rows beyond the door onto the path.
-      c.rect(x - 4, y + 59, 8, 6, BRASS);
+      c.rect(x - 4, y + 59, 8, 6, road);
       if focus { c.sprite(x - 4, y + 57, 5); }
+
+      // The wide sign fits between the two rows; only the narrow doorway
+      // extends into the gap between the lower roofs. Paint it last.
+      if phase == 17 {
+        let focus = village.door == 4;
+        for r in 0..3 { c.rect(106 - r * 4, 86 + r * 3, 44 + r * 8, 3, JADE); }
+        c.rect(100, 95, 56, 16, WOOD);
+        c.rect(102, 96, 52, 12, NIGHT);
+        text(c, 104, 98, b"SETTINGS", if focus { GOLD } else { PAPER });
+        c.rect(120, 109, 16, 16, if focus { GOLD } else { EDGE });
+        c.rect(122, 111, 12, 14, NIGHT);
+        if focus { c.sprite(124, 123, 5); }
+      }
     }
   }
 }
@@ -406,7 +447,7 @@ impl Renderer {
   pub(crate) fn submit(&mut self, view: &View) -> bool {
     if view.len > view.entries.len() || view.selected >= view.len.max(1) { return false; }
     #[cfg(any(feature = "desktop", test))]
-    if view.village.is_some_and(|v| v.door >= 4) { return false; }
+    if view.village.is_some_and(|v| v.door > 4) { return false; }
     #[cfg(any(feature = "desktop", test))]
     if self.game.take().is_some() {
       // The game may have overwritten any part of the shared canvas.
@@ -425,7 +466,8 @@ impl Renderer {
     let new = &self.latest;
     #[cfg(any(feature = "desktop", test))]
     if self.initialized && let (Some(from), Some(to)) = (old.village, new.village)
-      && from.place == crate::explorer::Place::Home && from.place == to.place {
+      && from.place == crate::explorer::Place::Home && from.place == to.place
+      && from.door < 4 && to.door < 4 && from.bright == to.bright {
       // Only the sign, door outline and player can differ. Skip the lawn.
       for door in [from.door, to.door] {
         let y = 27 + door / 2 * 84;
@@ -435,7 +477,7 @@ impl Renderer {
       }
     } else if old.village.is_some() || new.village.is_some() { self.initialized = false; }
     let reader = new.mode == Mode::Reader;
-    if old.prompt != new.prompt || old.name != new.name || old.free != new.free || old.carrying != new.carrying {
+    if old.quick != new.quick || old.prompt != new.prompt || old.name != new.name || old.free != new.free || old.carrying != new.carrying {
       self.dirty[184..].fill(u32::MAX);
     }
     if !self.initialized || reader != (old.mode == Mode::Reader) {
@@ -642,18 +684,96 @@ mod tests {
     use crate::explorer::Village;
     let mut r = Renderer::new();
     let mut frame = vec![0; FRAME];
-    for (step, door) in [0, 1, 3, 2, 0, 3, 1, 2, 3, 0].into_iter().enumerate() {
-      let mut v = View::new();
-      v.village = Some(Village { door, ..Village::START });
-      assert!(r.submit(&v));
-      let (_, writes) = drain(&mut r, |x, y, color| frame[768 * y + x] = color);
-      assert_eq!(writes, if step == 0 { FRAME } else { 2 * (80 * 8 + 32 * 28) * 9 });
-      let mut fresh = Renderer::new();
-      assert!(fresh.submit(&v));
-      drain(&mut fresh, |x, y, color| assert_eq!(frame[768 * y + x], color));
-      assert!(!r.submit(&v));
-      v.village = Some(Village { door: 4, ..Village::START });
-      assert!(!r.submit(&v));
+    for bright in [false, true] {
+      let mut previous = None;
+      for door in [0, 1, 3, 2, 0, 3, 1, 2, 3, 0, 4, 1, 4, 2, 4, 3, 4, 0] {
+        let mut v = View::new();
+        v.village = Some(Village { door, bright, ..Village::START });
+        assert!(r.submit(&v));
+        let (_, writes) = drain(&mut r, |x, y, color| frame[768 * y + x] = color);
+        let full = previous.is_none() || previous == Some(4) || door == 4;
+        assert_eq!(writes, if full { FRAME } else { 27_648 });
+        previous = Some(door);
+        let mut fresh = Renderer::new();
+        assert!(fresh.submit(&v));
+        drain(&mut fresh, |x, y, color| assert_eq!(frame[768 * y + x], color));
+        assert!(!r.submit(&v));
+        v.village = Some(Village { door: 5, ..Village::START });
+        assert!(!r.submit(&v));
+        assert!(!r.step(|_, _, _| panic!("invalid door scheduled a frame")));
+      }
+    }
+  }
+
+  #[test]
+  fn settings_hut_focus_player_and_village_palette() {
+    use crate::explorer::Village;
+    let mut r = Renderer::new();
+    let mut v = View::new();
+    v.village = Some(Village::START);
+    render(&mut r, &v);
+    check_text(&r.canvas, 8, 194, b"WASD WALK  C SETTINGS  E ENTER  Q RETURN", PAPER);
+    check_text(&r.canvas, 104, 98, b"SETTINGS", PAPER);
+    assert_eq!(r.canvas.get(120, 109), EDGE);
+    assert_eq!(r.canvas.get(8, 32), 0x486737);
+    assert_eq!(r.canvas.get(128, 32), BRASS);
+    let mut player = Canvas::new();
+    player.rect(0, 0, 8, 2, NIGHT);
+    player.rect(0, 2, 8, 6, BRASS);
+    player.sprite(0, 0, 5);
+    v.village = Some(Village { door: 4, ..Village::START });
+    assert_eq!(render(&mut r, &v), (226, FRAME));
+    check_text(&r.canvas, 104, 98, b"SETTINGS", GOLD);
+    assert_eq!(r.canvas.get(120, 109), GOLD);
+    for y in 0..8 {
+      for x in 0..8 {
+        assert_eq!(r.canvas.get(124 + x, 123 + y), player.get(x, y));
+      }
+    }
+    v.village = Some(Village { door: 4, bright: true, ..Village::START });
+    assert_eq!(render(&mut r, &v).1, FRAME);
+    assert_eq!(r.canvas.get(8, 32), 0x70b75c);
+    assert_eq!(r.canvas.get(128, 32), 0x86c6ee);
+  }
+
+  #[test]
+  fn settings_values_and_ram_only_status_follow_each_snapshot() {
+    use crate::explorer::{Place, Village};
+    let mut r = Renderer::new();
+    let mut v = View::new();
+    let start = Village { place: Place::Settings, door: 4, ..Village::START };
+    assert!(!start.remember && !start.bright && !start.quick && start.available);
+    for village in [
+      start,
+      Village { remember: true, quick: true, available: false, ..start },
+      Village { bright: true, ..start },
+      start,
+    ] {
+      v.village = Some(village);
+      assert_eq!(render(&mut r, &v), (226, FRAME));
+      check_text(&r.canvas, 104, 6, b"SETTINGS", GOLD);
+      check_text(&r.canvas, 28, 40, b"P REMEMBER SESSION", PAPER);
+      check_text(&r.canvas, 28, 68, b"T BRIGHT VILLAGE", PAPER);
+      check_text(&r.canvas, 28, 96, b"I QUICK OPEN", PAPER);
+      check_text(&r.canvas, 28, 124, b"X CLEAR BOOKMARKS", ROSE);
+      check_text(&r.canvas, 104, 194, b"Q RETURN", PAPER);
+      for (y, on) in [(40, village.remember), (68, village.bright), (96, village.quick)] {
+        if on {
+          check_text(&r.canvas, 204, y, b"ON", JADE);
+          for dy in 0..8 {
+            for x in 216..222 { assert_eq!(r.canvas.get(x, y + dy), PANEL); }
+          }
+        } else {
+          check_text(&r.canvas, 204, y, b"OFF", GOLD);
+        }
+      }
+      if village.available {
+        for y in 160..168 {
+          for x in 104..152 { assert_eq!(r.canvas.get(x, y), PANEL); }
+        }
+      } else {
+        check_text(&r.canvas, 104, 160, b"RAM ONLY", GOLD);
+      }
     }
   }
 
@@ -676,7 +796,9 @@ mod tests {
       assert_eq!(r.canvas.get(255, 207), NIGHT);
       assert!(!r.step(|_, _, _| panic!("idle write")));
     }
-    v.village = Some(Village { place: Place::Observatory, counters: [usize::MAX; 7], door: 3 });
+    v.village = Some(Village {
+      place: Place::Observatory, counters: [usize::MAX; 7], door: 3, ..Village::START
+    });
     assert_eq!(render(&mut r, &v), (226, FRAME));
     check_text(&r.canvas, 14, 160, b"UART BYTES", PAPER);
     assert_eq!(render(&mut r, &room()).1, FRAME);

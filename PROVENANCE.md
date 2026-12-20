@@ -101,6 +101,10 @@ Bryan Maynard requested village navigation and switching between existing experi
 
 Bryan requested strict Clippy fixes. ChatGPT maintained the existing driver and MMU code and host fixtures in `src/driver.rs`, `src/bsp/device_driver/{uart_rx,uart_tx}.rs`, `src/_arch/aarch64/memory/mmu/translation_table.rs`, `src/block/sd.rs`, `tests/register_io.rs`, `tests/irq/mod.rs` and `apps/explorer/src/{explorer,reader}.rs`. Constructor delegation, descriptor reuse and test expression changes extend the inventoried dual-marked components only. Existing source credits and upstream exceptions remain; no imported code or new permissions.
 
+## v0.30.0 — village preferences and bookmarks
+
+Bryan Maynard requested the next desktop phase and version increment. ChatGPT extended the existing village from 07d729c in `apps/explorer/src/explorer.rs` (preferences, session encoding and browser lifecycle), `apps/explorer/src/library.rs` (original pixel scenery and settings using the same Kenney CC0 player), `src/runtime/explorer.rs` (existing console and block service integration) and `src/runtime.rs` (controls). `tests/explorer_boot.py`, `README.md`, `Cargo.toml`, `Cargo.lock` and this record extend the existing native/QEMU validation, documentation and version metadata. The marked village disk's session sectors are local user data, not bundled material. No independent application, new grant or external code; retain existing inventoried dual declarations and art notices. External wiki and release updates remain pending.
+
 ## Before distributing
 
 Ship the relevant source and runtime notices alongside the raw image, not just in a Git checkout: [MIT](LICENSE-MIT), [Apache-2.0](LICENSE-APACHE), [third-party credits](THIRD_PARTY.md), and [compiler-builtins terms](LICENSES/Rust-compiler-builtins.txt). Preserve the notices in source distributions. Refresh the inventory for any new version, toolchain, bundled firmware, board files, SDK or host tools. No firmware, physical device, third-party chainloader, or commercial bundle was audited. LTO can obscure origins. Do not treat these checks as an exhaustive license scan or as authority to relicense the tree.

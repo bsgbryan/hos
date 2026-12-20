@@ -5,7 +5,7 @@
 
 use super::{echo::Echo, scheduler::Step};
 use crate::{channel::Mpsc, console::interface::All, ecs::Store,
-  explorer::{Browser, Command, Object}, fs::{self, Op, Report}, synchronization::interface::Mutex};
+  explorer::{Browser, Object}, fs::{self, Op, Report}, synchronization::interface::Mutex};
 
 static REPLIES: Mpsc<Report, 1> = Mpsc::new();
 
@@ -34,7 +34,7 @@ pub(super) fn task<'a>(uart: &'static dyn All, store: &'a mut Store<Object>) -> 
     let mut changed = first;
     if first {
       first = false;
-      if let Some(op) = browser.input(Command::Refresh) { submit(&mut browser, op); }
+      if let Some(op) = browser.input(crate::explorer::Command::Refresh) { submit(&mut browser, op); }
     }
     if let Some(report) = replies.try_recv() {
       if let Some(op) = browser.complete(report) { submit(&mut browser, op); }
@@ -75,9 +75,29 @@ fn counters() -> [usize; 7] {
 }
 
 #[cfg(feature = "desktop")]
+static SESSION_REPLIES: Mpsc<crate::block::Report, 1> = Mpsc::new();
+
+// Read the marker and both banks once. Thereafter only write the inactive
+// bank, with at most one request in flight and no filesystem lease involved.
+#[cfg(feature = "desktop")]
+fn transfer(write: Option<(u64, Option<crate::explorer::Session>)>) -> bool {
+  use crate::{block::{self, Buffer, Request, Target}, explorer::Session};
+  let Some(frame) = crate::memory::alloc_frame() else { return false; };
+  let Ok(mut buffer) = Buffer::new(frame, if write.is_some() { 1 } else { 3 }) else { return false; };
+  let (op, start) = if let Some((generation, value)) = write {
+    buffer.sectors()[0] = Session::encode(value, generation);
+    (block::Op::Write, 129 + generation % 2)
+  } else { (block::Op::Read, 128) };
+  block::submit(Request { op, start, buffer, tag: 0, target: Target::Sd, complete: |report| {
+    assert!(SESSION_REPLIES.try_send(report).is_ok());
+    super::wake_console();
+  }}).is_ok()
+}
+
+#[cfg(feature = "desktop")]
 pub(super) fn desktop<'a>(uart: &'static dyn All, store: &'a mut Store<Object>,
                           stores: &'a mut crate::adventure::Stores) -> impl FnMut() -> Step + 'a {
-  use crate::{adventure::{Controls, Game}, explorer::{Place::*, Prompt, View, Village}, sim::Clock};
+  use crate::{adventure::{Controls, Game}, explorer::{Bookmark, Place::*, Prompt, Session, View, Village}, sim::Clock};
   let timer = crate::time::time_manager();
   let mut game = Game::new(stores).expect("arcade schema");
   let mut clock = Clock::new(timer.frequency().get()).expect("arcade frequency");
@@ -87,21 +107,49 @@ pub(super) fn desktop<'a>(uart: &'static dyn All, store: &'a mut Store<Object>,
   let mut echo = Echo::default();
   let mut village = Village::START;
   let mut home = View::new();
+  let mut marks = [Bookmark::ROOT; 2];
+  let mut session_replies = SESSION_REPLIES.receiver().unwrap();
+  let mut generation = 0u64;
+  let mut saved = None;
+  let mut first = true;
+  let mut pending = false;
   move || {
+    if first {
+      first = false;
+      pending = transfer(None);
+      village.available = pending;
+    }
+    if let Some(mut report) = session_replies.try_recv() {
+      pending = false;
+      if report.result.is_err() || report.done != report.request.buffer.sectors().len() {
+        village.available = false;
+      } else if report.request.op == crate::block::Op::Read {
+        (generation, saved, village.available) = Session::load(report.request.buffer.sectors());
+        if let Some(session) = saved {
+          session.restore(&mut village);
+          marks = session.marks;
+        }
+      } else {
+        generation += 1;
+        saved = Session::capture(village, marks);
+        village.available = generation != u64::MAX;
+      }
+    }
     if FAILED.swap(false, core::sync::atomic::Ordering::Relaxed) { clock.pause(); }
     if let Some(result) = super::checkpoint::poll() { controls.finish(&mut game, result); }
     if let Some(report) = replies.try_recv()
       && let Some(op) = browser.reply(&mut village, report) { submit(&mut browser, op); }
+    if browser.resume_page() { return Step::Yield; }
     let turn = echo.step(|| {
-      if browser.view().busy || controls.busy() { return None; }
+      if pending || browser.view().busy || controls.busy() { return None; }
       let key = uart.try_read_char()?;
       match village.place {
         Home => {
           village.walk(key);
           match village.place {
             Library | Workshop => {
-              browser.enter(village.place == Workshop);
-              if let Some(op) = browser.input(Command::Refresh) { submit(&mut browser, op); }
+              let op = browser.activate(village, &marks);
+              submit(&mut browser, op);
             }
             Observatory => village.counters = counters(),
             _ => {}
@@ -109,10 +157,11 @@ pub(super) fn desktop<'a>(uart: &'static dyn All, store: &'a mut Store<Object>,
         }
         Library | Workshop => {
           let op = if key == 'q' && browser.view().prompt == Prompt::None {
-            browser.leave(&mut village)
-          } else { browser.key(key) };
+            browser.suspend(&mut village, &mut marks)
+          } else { browser.desktop_key(key) };
           if let Some(op) = op { submit(&mut browser, op); }
         }
+        Settings => Session::settings(&mut village, &mut marks, key),
         Arcade if key != 'q' => {
           controls.key(&mut game, &mut clock, timer.now(), key, super::checkpoint::start);
         }
@@ -125,10 +174,18 @@ pub(super) fn desktop<'a>(uart: &'static dyn All, store: &'a mut Store<Object>,
     if village.place == Arcade && clock.advance(timer.now(), |action| game.step(action)).is_err() {
       clock.pause();
     }
-    let changed = super::SCREEN.lock(|screen| match village.place {
+    // Coalesce an echo batch; never persist a partial listing or a draft.
+    if !pending && village.available && !browser.view().busy && !controls.busy() {
+      let current = Session::capture(village, marks);
+      if current != saved {
+        pending = transfer(Some((generation + 1, current)));
+        village.available = pending;
+      }
+    }
+    let changed = !pending && super::SCREEN.lock(|screen| match village.place {
       Arcade => screen.submit_game(controls.view(&game), clock.deadline().is_some()),
       Library | Workshop => !browser.view().busy && screen.submit(browser.view()),
-      Home | Observatory => { home.village = Some(village); screen.submit(&home) }
+      Home | Observatory | Settings => { home.village = Some(village); screen.submit(&home) }
     });
     if changed { super::wake_tasks(1 << (super::ECS_TASK + 1)); }
     if turn == Step::Yield { return turn; }

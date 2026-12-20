@@ -61,6 +61,7 @@ pub(crate) struct View {
   pub name: [u8; 20],
   pub carrying: bool,
   pub cursor: usize,
+  pub quick: bool,
   #[cfg(any(feature = "desktop", test))]
   pub village: Option<Village>,
 }
@@ -69,7 +70,7 @@ impl View {
   pub const fn new() -> Self {
     Self { path: Path::ROOT, entries: [None; SLOTS], len: 0, selected: 0,
       mode: Mode::Room, notice: None, busy: false, page: Page::EMPTY,
-      free: None, prompt: Prompt::None, name: [0; 20], carrying: false, cursor: 0,
+      free: None, prompt: Prompt::None, name: [0; 20], carrying: false, cursor: 0, quick: false,
       #[cfg(any(feature = "desktop", test))]
       village: None }
   }
@@ -77,7 +78,7 @@ impl View {
 
 #[cfg(any(feature = "desktop", test))]
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
-pub(crate) enum Place { Home, Library, Workshop, Arcade, Observatory }
+pub(crate) enum Place { Home, Library, Workshop, Arcade, Observatory, Settings }
 
 #[cfg(any(feature = "desktop", test))]
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
@@ -85,21 +86,153 @@ pub(crate) struct Village {
   pub door: usize,
   pub place: Place,
   pub counters: [usize; 7],
+  pub remember: bool,
+  pub quick: bool,
+  pub bright: bool,
+  pub available: bool,
 }
 
 #[cfg(any(feature = "desktop", test))]
 impl Village {
-  pub const START: Self = Self { door: 0, place: Place::Home, counters: [0; 7] };
+  pub const START: Self = Self { door: 0, place: Place::Home, counters: [0; 7],
+    remember: false, quick: false, bright: false, available: true };
 
   pub fn walk(&mut self, key: char) {
     use Place::*;
     if self.place != Home { return; }
     match key {
+      'c' => self.door = 4,
+      'a' | 'w' if self.door == 4 => self.door = 0,
+      'd' if self.door == 4 => self.door = 1,
+      's' if self.door == 4 => self.door = 2,
       'a' => self.door &= !1, 'd' => self.door |= 1,
       'w' => self.door &= !2, 's' => self.door |= 2,
-      'e' => self.place = [Library, Workshop, Arcade, Observatory][self.door],
+      'e' => self.place = [Library, Workshop, Arcade, Observatory, Settings][self.door],
       _ => {}
     }
+  }
+}
+
+#[cfg(any(feature = "desktop", test))]
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub(crate) struct Bookmark {
+  directory: Path,
+  selected: Option<Path>,
+  page: usize,
+}
+
+#[cfg(any(feature = "desktop", test))]
+impl Bookmark {
+  pub const ROOT: Self = Self { directory: Path::ROOT, selected: None, page: 0 };
+}
+
+// One alternating sector per commit, independent of the user's HOSFS banks.
+// A disabled record contains no paths. Never interpret a future schema as v1.
+#[cfg(any(feature = "desktop", test))]
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub(crate) struct Session {
+  door: usize,
+  quick: bool,
+  bright: bool,
+  pub marks: [Bookmark; 2],
+}
+
+#[cfg(any(feature = "desktop", test))]
+impl Session {
+  pub fn capture(v: Village, marks: [Bookmark; 2]) -> Option<Self> {
+    v.remember.then_some(Self { door: v.door, quick: v.quick, bright: v.bright, marks })
+  }
+
+  pub fn restore(self, v: &mut Village) {
+    v.door = self.door;
+    v.quick = self.quick;
+    v.bright = self.bright;
+    v.remember = true;
+  }
+
+  pub fn settings(v: &mut Village, marks: &mut [Bookmark; 2], key: char) {
+    match key {
+      'p' => {
+        v.remember = !v.remember;
+        if !v.remember { *marks = [Bookmark::ROOT; 2]; }
+      }
+      't' => v.bright = !v.bright,
+      'i' => v.quick = !v.quick,
+      'x' => *marks = [Bookmark::ROOT; 2],
+      'q' => v.place = Place::Home,
+      _ => {}
+    }
+  }
+
+  // FNV-1a as in HOSFS: detects accidental damage, not malicious edits.
+  fn checksum(data: &[u8]) -> u32 {
+    data.iter().fold(0x811c9dc5, |sum, &b| (sum ^ u32::from(b)).wrapping_mul(0x01000193))
+  }
+
+  pub fn encode(session: Option<Self>, generation: u64) -> [u8; 512] {
+    let mut bytes = [0; 512];
+    bytes[..6].copy_from_slice(b"HOSV1\0");
+    bytes[8..16].copy_from_slice(&generation.to_le_bytes());
+    if let Some(s) = session {
+      bytes[6] = 1 | (s.quick as u8) << 1 | (s.bright as u8) << 2;
+      bytes[7] = s.door as u8;
+      for (slot, mark) in bytes[16..404].as_chunks_mut::<194>().0.iter_mut().zip(s.marks) {
+        let path = mark.directory.as_str().as_bytes();
+        slot[..path.len()].copy_from_slice(path);
+        if let Some(selected) = mark.selected {
+          let name = selected.as_str().as_bytes();
+          slot[96..96 + name.len()].copy_from_slice(name);
+        }
+        slot[192..].copy_from_slice(&(mark.page as u16).to_le_bytes());
+      }
+    }
+    let sum = Self::checksum(&bytes[..508]);
+    bytes[508..].copy_from_slice(&sum.to_le_bytes());
+    bytes
+  }
+
+  fn decode(bytes: &[u8; 512]) -> Option<(u64, Option<Self>)> {
+    let generation = u64::from_le_bytes(bytes[8..16].try_into().ok()?);
+    if generation == 0 || bytes[7] > 4 || bytes[508..] != Self::checksum(&bytes[..508]).to_le_bytes() {
+      return None;
+    }
+    let flags = bytes[6];
+    let mut session = None;
+    if flags & 1 != 0 {
+      let mut marks = [Bookmark::ROOT; 2];
+      for (slot, mark) in bytes[16..404].as_chunks::<194>().0.iter().zip(&mut marks) {
+        let path = |b: &[u8]| Path::parse(core::str::from_utf8(b).ok()?.trim_end_matches('\0')).ok();
+        mark.directory = path(&slot[..96])?;
+        if slot[96] != 0 {
+          let selected = path(&slot[96..192])?;
+          if selected == Path::ROOT || selected.parent() != mark.directory { return None; }
+          mark.selected = Some(selected);
+        }
+        mark.page = u16::from_le_bytes([slot[192], slot[193]]) as usize;
+        if mark.page > fs::MAX_FILE / 16 || (mark.page != 0 && mark.selected.is_none()) { return None; }
+      }
+      session = Some(Self { door: bytes[7] as usize, quick: flags & 2 != 0, bright: flags & 4 != 0, marks });
+    }
+    // Round-trip enforces the magic, flag mask, canonical paths and zero padding.
+    (Self::encode(session, generation) == *bytes).then_some((generation, session))
+  }
+
+  pub fn load(sectors: &[[u8; 512]]) -> (u64, Option<Self>, bool) {
+    let mut marker = [0; 512];
+    let label = b"HOS village disk v1";
+    marker[..label.len()].copy_from_slice(label);
+    if sectors.len() != 3 || sectors[0] != marker { return (0, None, false); }
+    let mut newest = (0, None);
+    let mut writable = true;
+    for (index, sector) in sectors[1..].iter().enumerate() {
+      if sector == &[0; 512] { continue; }
+      if !sector.starts_with(b"HOSV1\0") { writable = false; continue; }
+      if let Some((generation, value)) = Self::decode(sector)
+        && generation as usize % 2 == index && generation > newest.0 {
+        newest = (generation, value);
+      }
+    }
+    (newest.0, newest.1, writable && newest.0 != u64::MAX)
   }
 }
 
@@ -117,6 +250,8 @@ pub(crate) struct Browser<'a> {
   mounted: bool,
   desktop: bool,
   leaving: bool,
+  #[cfg(any(feature = "desktop", test))]
+  restoring: Option<Bookmark>,
   writable: bool,
   generation: Option<u64>,
   clipboard: Option<Change>,
@@ -133,6 +268,8 @@ impl<'a> Browser<'a> {
     for shelf in &mut shelves[1..] { *shelf = world.spawn()?; }
     for shelf in shelves { world.insert(shelf, Object::default())?; }
     Ok(Self { world, shelves, view: View::new(), reader: Reader::new(), mounted: false,
+      #[cfg(any(feature = "desktop", test))]
+      restoring: None,
       desktop: false, leaving: false, writable: false, generation: None, clipboard: None, focus: None,
       destination: Path::ROOT, listing: None })
   }
@@ -157,6 +294,47 @@ impl<'a> Browser<'a> {
   }
 
   #[cfg(any(feature = "desktop", test))]
+  pub fn activate(&mut self, v: Village, marks: &[Bookmark; 2]) -> Op {
+    self.enter(v.place == Place::Workshop);
+    self.view.quick = v.quick;
+    let mark = if v.remember { marks[self.writable as usize] } else { Bookmark::ROOT };
+    self.restoring = Some(mark);
+    self.focus = mark.selected;
+    self.list(mark.directory)
+  }
+
+  #[cfg(any(feature = "desktop", test))]
+  pub fn suspend(&mut self, v: &mut Village, marks: &mut [Bookmark; 2]) -> Option<Op> {
+    let op = self.leave(v)?;
+    if v.remember {
+      let selected = self.selected_path();
+      let page = if self.view.mode == Mode::Reader && selected.is_some() { self.view.page.number } else { 0 };
+      marks[self.writable as usize] = Bookmark { directory: self.view.path, selected, page };
+    }
+    Some(op)
+  }
+
+  #[cfg(any(feature = "desktop", test))]
+  pub fn desktop_key(&mut self, key: char) -> Option<Op> {
+    let open = self.view.quick && key == 'e' && self.view.mode == Mode::Room && self.view.prompt == Prompt::None;
+    let op = self.key(key);
+    if open && self.view.mode == Mode::Menu { self.input(Command::Select) } else { op }
+  }
+
+  // Rebuild the reader's lazy page offsets without monopolizing core zero.
+  #[cfg(any(feature = "desktop", test))]
+  pub fn resume_page(&mut self) -> bool {
+    if self.view.mode != Mode::Reader { return false; }
+    let Some(mark) = self.restoring else { return false; };
+    if self.view.page.more && self.view.page.number < mark.page {
+      self.view.page = self.reader.next();
+      return true;
+    }
+    self.restoring = None;
+    false
+  }
+
+  #[cfg(any(feature = "desktop", test))]
   pub fn leave(&mut self, village: &mut Village) -> Option<Op> {
     if self.view.busy || self.view.prompt != Prompt::None { return None; }
     if !self.mounted { village.place = Place::Home; return None; }
@@ -167,7 +345,23 @@ impl<'a> Browser<'a> {
 
   #[cfg(any(feature = "desktop", test))]
   pub fn reply(&mut self, village: &mut Village, report: Report) -> Option<Op> {
-    if !self.leaving { return self.complete(report); }
+    if !self.leaving {
+      if self.restoring.is_some() && matches!(report.op, Op::List(..))
+        && matches!(report.result, Err(fs::Error::Missing | fs::Error::NotDirectory)) {
+        self.restoring = None;
+        self.focus = None;
+        return Some(self.list(Path::ROOT));
+      }
+      let next = self.complete(report);
+      if next.is_none() && self.view.mode == Mode::Room && let Some(mark) = self.restoring.take()
+        && mark.page != 0 && let Some(path) = mark.selected && Some(path) == self.selected_path()
+        && self.view.entries[self.view.selected].is_some_and(|item| item.kind != Kind::Directory) {
+        self.restoring = Some(mark);
+        self.view.busy = true;
+        return Some(Op::Open(path, false));
+      }
+      return next;
+    }
     if !matches!(report.op, Op::Unmount)
       || !matches!(report.result, Ok(Value::Done) | Err(fs::Error::Unmounted)) {
       return self.fail("Unmount failed - Q retry");
@@ -339,6 +533,8 @@ impl<'a> Browser<'a> {
   }
 
   pub fn fail(&mut self, reason: &'static str) -> Option<Op> {
+    #[cfg(any(feature = "desktop", test))]
+    { self.restoring = None; }
     self.leaving = false;
     self.view.busy = false;
     if !self.view.prompt.editing() {
@@ -364,6 +560,7 @@ impl<'a> Browser<'a> {
       old.path.as_str().rsplit('/').next()
     } else { None };
     let mut next = View::new();
+    next.quick = old.quick;
     next.path = self.destination;
     next.len = len;
     for i in 0..len {
@@ -509,6 +706,145 @@ mod tests {
     assert!(matches!(finish, Op::Space));
     assert!(reply(b, finish, space(end_generation)).is_none());
     assert!(!b.view().busy);
+  }
+
+  fn marked() -> [[u8; 512]; 3] {
+    let mut sectors = [[0; 512]; 3];
+    sectors[0][..19].copy_from_slice(b"HOS village disk v1");
+    sectors
+  }
+
+  #[test]
+  fn session_canonical_format_rejects_damage_and_invalid_fields() {
+    let mut disk = marked();
+    assert_eq!(Session::load(&disk), (0, None, true));
+    assert_eq!(Session::load(&disk[..2]), (0, None, false));
+    let directory = Path::parse("/Guides").unwrap();
+    let selected = Some(directory.child("Book.txt").unwrap());
+    let marks = [Bookmark { directory, selected, page: 512 }, Bookmark::ROOT];
+    let v = Village { door: 4, remember: true, quick: true, bright: true, ..Village::START };
+    let snapshot = Session::capture(v, marks);
+    let good = Session::encode(snapshot, 1);
+    disk[2] = good;
+    assert_eq!(Session::load(&disk), (1, snapshot, true));
+    let mut restored = Village::START;
+    snapshot.unwrap().restore(&mut restored);
+    assert_eq!(restored, v);
+    disk[1] = Session::encode(None, 2);
+    assert_eq!(Session::load(&disk), (2, None, true));
+    for i in 0..512 {
+      disk[1][i] ^= 1;
+      assert_eq!(Session::load(&disk), (1, snapshot, i >= 6));
+      disk[1][i] ^= 1;
+      disk[0][i] ^= 1;
+      assert_eq!(Session::load(&disk), (0, None, false));
+      disk[0][i] ^= 1;
+    }
+    for (i, byte) in [(4, b'2'), (6, 9), (7, 5), (8, 0), (16, b'.'), (113, b'Z'),
+                      (208, 1), (209, 3), (403, 1), (504, 1)] {
+      let mut invalid = good;
+      invalid[i] = byte;
+      let sum = Session::checksum(&invalid[..508]);
+      invalid[508..].copy_from_slice(&sum.to_le_bytes());
+      assert_eq!(Session::decode(&invalid), None, "byte {i}");
+    }
+    disk[2] = Session::encode(snapshot, u64::MAX);
+    assert_eq!(Session::load(&disk), (u64::MAX, snapshot, false));
+    disk[2] = Session::encode(snapshot, 4);
+    assert_eq!(Session::load(&disk), (2, None, true));
+  }
+
+  #[test]
+  fn repeated_session_commits_are_bounded_and_survive_torn_updates() {
+    assert!(size_of::<Session>() <= 448);
+    let mut disk = marked();
+    let mut v = Village::START;
+    let mut marks = [Bookmark::ROOT; 2];
+    v.walk('c'); v.walk('e');
+    assert_eq!(v.place, Place::Settings);
+    assert_eq!(Session::capture(v, marks), None);
+    for k in "pti?q".chars() { Session::settings(&mut v, &mut marks, k); }
+    assert!(v.quick && v.bright && v.remember && v.place == Place::Home);
+    for (key, door) in [('d', 1), ('s', 2), ('w', 0), ('a', 0)] {
+      v.walk('c'); v.walk(key); assert_eq!(v.door, door);
+    }
+    for n in 1..=4096 {
+      v.door = n % 5;
+      let current = Session::capture(v, marks);
+      let slot = 1 + n % 2;
+      let next = Session::encode(current, n as u64);
+      disk[slot][..256].copy_from_slice(&next[..256]);
+      assert_eq!(Session::load(&disk).0, n as u64 - 1);
+      disk[slot] = next;
+      assert_eq!(Session::load(&disk), (n as u64, current, true));
+    }
+    marks[0].directory = Path::parse("/Guides").unwrap();
+    Session::settings(&mut v, &mut marks, 'x');
+    assert_eq!(marks, [Bookmark::ROOT; 2]);
+    Session::settings(&mut v, &mut marks, 'p');
+    assert_eq!(Session::capture(v, marks), None);
+  }
+
+  #[test]
+  fn restore_never_opens_a_replacement_slot_or_a_directory() {
+    let mut store = Store::default();
+    let mut b = Browser::new(&mut store).unwrap();
+    let book = Path::parse("/Book").unwrap();
+    let mark = Bookmark { directory: Path::ROOT, selected: Some(book), page: 2 };
+    for (name, kind, reopen) in [("Other", Kind::File, false), ("Book", Kind::Directory, false),
+                                ("Book", Kind::File, true)] {
+      let mut v = Village { remember: true, place: Place::Library, ..Village::START };
+      let op = b.activate(v, &[mark, Bookmark::ROOT]);
+      let respond = |b: &mut Browser<'_>, v: &mut Village, op, result| {
+        b.reply(v, Report { op, result, io: fs::IoStats::default() })
+      };
+      let op = respond(&mut b, &mut v, op, Ok(Value::Done)).unwrap();
+      let mut op = respond(&mut b, &mut v, op, space(8)).unwrap();
+      for entry in [Some(Info::fixture("First", Kind::File, 0)), Some(Info::fixture(name, kind, 0)), None] {
+        op = respond(&mut b, &mut v, op, Ok(Value::Entry(entry))).unwrap();
+      }
+      let next = respond(&mut b, &mut v, op, space(8));
+      assert_eq!(b.view.selected, usize::from(name == "Book"));
+      assert_eq!(b.view.busy, reopen);
+      if reopen {
+        assert!(matches!(next, Some(Op::Open(path, false)) if path == book));
+        b.fail("Read failed");
+      } else { assert!(next.is_none()); }
+      let op = b.leave(&mut v).unwrap();
+      assert!(respond(&mut b, &mut v, op, Ok(Value::Done)).is_none());
+    }
+  }
+
+  #[test]
+  fn browser_activation_rebinds_names_and_missing_rooms_fall_back_once() {
+    let mut store = Store::default();
+    let mut b = Browser::new(&mut store).unwrap();
+    let mut marks = [Bookmark::ROOT; 2];
+    let mut v = Village { remember: true, place: Place::Library, ..Village::START };
+    listing(&mut b, Refresh, &["One", "Two"], 7);
+    b.view.quick = true;
+    b.desktop_key('d');
+    assert!(matches!(b.desktop_key('e'), Some(Op::Space)));
+    b.fail("Cancelled");
+    let op = b.suspend(&mut v, &mut marks).unwrap();
+    assert_eq!(marks[0].selected.unwrap().as_str(), "/Two");
+    assert_eq!(marks[1], Bookmark::ROOT);
+    b.reply(&mut v, Report { op, result: Ok(Value::Done), io: fs::IoStats::default() });
+    v.place = Place::Library;
+    marks[0].directory = Path::parse("/Missing").unwrap();
+    let op = b.activate(v, &marks);
+    let op = reply(&mut b, op, Ok(Value::Done)).unwrap();
+    let op = reply(&mut b, op, space(7)).unwrap();
+    let report = |op| Report { op, result: Err(fs::Error::Missing), io: fs::IoStats::default() };
+    assert!(matches!(b.reply(&mut v, report(op)), Some(Op::Space)));
+    assert_eq!(b.destination, Path::ROOT);
+    assert!(b.reply(&mut v, report(Op::List(Path::ROOT, 0))).is_none());
+    assert!(!b.resume_page());
+    b.view.mode = Mode::Reader;
+    b.view.page = b.reader.open(&[b'\n'; 8192]).unwrap();
+    b.restoring = Some(Bookmark { page: 512, ..Bookmark::ROOT });
+    for i in 2..=512 { assert!(b.resume_page()); assert_eq!(b.view.page.number, i); }
+    assert!(!b.resume_page());
   }
 
   #[test]

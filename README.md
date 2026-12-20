@@ -20,18 +20,37 @@ The [headless ECS](src/ecs.rs) runs explicitly requested simulation ticks on cor
 
 ## Play the village desktop
 
-Run `make desktop` for Pi 3 or `make desktop BSP=rpi4` for Pi 4. Type in the **launching terminal**. Start at the Library. Use `wasd` to walk between doors, `e` to enter and `q` to return to the same door without rebooting.
+Run `make desktop` for Pi 3 or `make desktop BSP=rpi4` for Pi 4. Type in the **launching terminal**. New sessions start at the Library. Use `wasd` to walk between doors, `e` to enter and `q` to return to the same door without rebooting.
 
 | Door | What happens inside |
 | --- | --- |
 | Top left: Library | Browse the shared disk read-only. Press `eeee` to read the demo book. |
 | Top right: Workshop | Manage files and edit text. `q` stays literal in names and drafts. Finish or cancel prompts first; save with Ctrl-S or discard with Esc then `Y`. |
 | Bottom left: Arcade | Press `g` to play or resume. Returning home pauses the game and clears queued movement. `k` saves and `l` loads `/quest`, reserved from Workshop changes. |
+| Center: Settings | Press `c` from any village door, then `e`. Change the village palette, opening behavior and session persistence. |
 | Bottom right: Observatory | Inspect online cores, uptime, timer frequency, 64 KiB frame usage and UART activity. Press `r` to sample again. There is no polling timer. |
 
 Try `de`, type `fNote` then Enter, and press `eei` to write. After Ctrl-S, `qae` takes you to the Library to read the result. The desktop writes to `saves/<BSP>/village.img`, created only when absent. Back it up with QEMU stopped. Do not swap media or share a writable image. The first 128 sectors hold HOSFS; a marker in sector 128 identifies the village disk for Arcade saves. The desktop never formats failed mounts. The standalone `make explorer`, `make workshop` and `make adventure` targets retain their own media and controls.
 
 The applications are linked into one kernel, not isolated processes. One console task routes input and waits for pending storage operations and unmounts before handing off the disk. The renderer shares one 256×208 canvas and writes at most 2,304 physical pixels per turn. `make desktop_image` builds `target/desktop/<BSP>/kernel8.img` with the Kenney CC0 notice and does not create a disk. `make test_desktop` exercises the real QEMU display, serial input and disposable disks. Physical board validation remains pending.
+
+### Remember a desktop session
+
+Press `ce` from the village to enter Settings, then use lowercase keys:
+
+| Key | Effect |
+| --- | --- |
+| `p` | Toggle **Remember session**. Off by default so browsing alone does not write to existing village disks. |
+| `t` | Switch between normal and bright village colors. |
+| `i` | Toggle **Quick Open**: `e` opens a shelf directly instead of showing the action menu first. |
+| `x` | Clear both browser bookmarks without deleting documents or resetting preferences. |
+| `q` | Return to the center door. From there `a` or `w` selects Library, `d` Workshop, and `s` Arcade. |
+
+Try `ceptiqa`, then `eeedq`: this enables all three options, opens the Library book, advances to page two and returns home. Wait for the village to reappear before stopping QEMU. On the next boot, press `e` to reopen the book on page two.
+
+Remember session saves the selected door and preferences automatically. Leave a browser with `q` to bookmark its directory, selection and open page. Library and Workshop have separate bookmarks. The browser matches exact paths, not file identities: a replacement with the same name may open. Missing directories fall back to root, missing selections to the room, and shorter documents to their last page. Restoring a reader never starts an edit. Drafts, clipboard contents and game state are not session data; use `k` in Arcade for game saves.
+
+The desktop reads the marker and two session sectors once at startup. On a marked disk, sectors **129 and 130** alternate one 512-byte record per changed snapshot, outside HOSFS and its marker. Each record has a version, generation and corruption checksum. The newest valid record wins; if neither is valid, the desktop starts with defaults. A missing marker, unrecognized sector format, exhausted generation or storage failure leaves session changes in memory only (`RAM ONLY` in Settings). Disabling persistence writes a disabled record; local palette and input settings last until reboot. Clearing or disabling is **not secure erasure**: the previous bank can still hold paths and may be recovered if the latest record is damaged. Checksums detect accidental damage, not malicious changes. These recovery checks do not establish physical SD power-loss guarantees.
 
 ## Explore HOSFS as a library
 

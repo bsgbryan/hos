@@ -53,10 +53,24 @@ WORKSHOP = {
 
 
 DESKTOP = {
-    'home': 'f1d2e7a0459e7660f33ae96d520063f97ab2ebe9cdd8db3f754933f7cf9dca10',
-    'workshop door': '3d0af757a89191177dbc360adb5d48d4ec944429f19390d3541d55757c1ff948',
-    'arcade door': 'a520003fbde491c29e427be284634c90082bc814e5b8c0686767bbf0a3712941',
-    'observatory door': 'ee74a06db8489eea668f57db5ac11ab8015fe76194200a17181b56dbc1a00d87',
+    'home': '085e1493c9d98beb05902da62cbd9806e0726eeed7706963f723b300bf5982dd',
+    'workshop door': '07a387efa46e68a870e7f09b1f8ef3881fa77a3cef816b537da5df9c14979ae1',
+    'arcade door': '64cb4487fa692c7900b14e95e70f5b4d17dd0d7fee95ec461dcb2906055b84b9',
+    'observatory door': '6929f40389a867b459ee7ee5988b1a86f9796ce2ed0b4d37797354e225ae8b11',
+    'settings door': 'ec6d56c0e7b44bd193b0513217c9a1a2d5fb65fa3a52a3a698ba0199d8cb6673',
+    'defaults': 'b252d315d240cfedbe112e30a1bd0792e1c06d03004dcff99d51971868235b86',
+    'enabled': 'f6109b2313426aa49897186e4a76a1f4f53515675553283dfe6864e3f6be6224',
+    'disabled': '64cc94dcf4ab9842415b8e96a6efd1de9a99d3db1bfa013d94ca6d4d10ced7e0',
+    'ram': 'ce79887b9bb95d7d3023ffb5c65fb6cca9238e0a395bb96c69bb71b5a0d2a75e',
+    'ram enabled': 'd91b378a48c4161e648cc38856d9527d49fbc1bd746afe821d8a7edfbb77add2',
+    'bright settings': '7eca5ece13c7581c35712beaf618d47d993b58afb76d1fb59146b40ed632480c',
+    'bright library': '3ecbbef32a20492996ea4a0565b9e5c25a27dd4f279f9762b11ef6a95af14c56',
+    'bright workshop': 'b0fe88be27a733472a549074d72204d348dd83331a359d1fa5bb9229242dd30c',
+    'quick library': '6e8f9ad485e54a35de23ae5856a246b641ddfa77465ee37c283cc4d90c4b8582',
+    'quick guides': '78b7c579c2110136d0c6652eb588da6aadefcfd3fd714fcd72af2358f7384911',
+    'quick workshop': '62c29572fa21a1852ff1fb47decdf346e2ccf2707af11c092842acc968477c8e',
+    'workshop welcome': '297157cca28ee7bc607bc08c8e4904f31299ab3e9c917f7b7e1392c0190ca5a5',
+    'page1': FRAMES['page1'], 'page2': FRAMES['page2'],
     'library': FRAMES['root'], 'workshop': WORKSHOP['root'], 'bad volume': FRAMES['bad volume'],
     'no media': '7a00d8789f67f5b5d645e811b277ec4bd8c36704d3b6c2a4d826fafb5dc37ec2',
     'draft q': 'c17166ca47ce3a03e4b59de1c062e58029a34e9c558af088293be8bc0caae8b7',
@@ -66,6 +80,46 @@ DESKTOP = {
     'loaded': 'b8a34a7f046f39d2b5e84bc14a81433eb26fa821f7f05aa0bef1d11b257c90db',
     'reserved': 'fe8c4247ab591c113d93288435241f92ec75e8a97ed11610cbc63483102b8988',
 }
+
+
+def check_sessions(disk, original, visit):
+    disk.write_bytes(original)
+    visit([(b'c', 'settings door'), (b'e', 'defaults'), (b'pti', 'enabled'),
+           (b'q', 'bright settings'), (b'a', 'bright library'), (b'e', 'quick library'),
+           (b'e', 'quick guides'), (b'e', 'page1'), (b'd', 'page2'), (b'q', 'bright library')], writes=True)
+    # Check actual sector boundaries and names, not just the guest's decoder.
+    start, end = 129 * 512, 131 * 512
+    saved = disk.read_bytes()
+    banks = [saved[start:start + 512], saved[start + 512:end]]
+    generations = [int.from_bytes(b[8:16], 'little') for b in banks]
+    newest = max(generations) % 2
+    bank = banks[newest]
+    if (abs(generations[0] - generations[1]) != 1 or bank[:8] != b'HOSV1\0\x07\0'
+            or bank[16:112].rstrip(b'\0') != b'/Guides' or bank[112:208].rstrip(b'\0') != b'/Guides/Book.txt'
+            or bank[208:210] != b'\x02\0' or saved[:start] != original[:start] or saved[end:] != original[end:]):
+        raise RuntimeError('incorrect bookmark, generation or write outside session banks')
+    visit([(b'', 'bright library'), (b'e', 'page2'), (b'q', 'bright library')])
+    damaged = bytearray(saved)
+    damaged[start + newest * 512 + 208] ^= 1
+    disk.write_bytes(damaged)
+    visit([(b'', 'bright library'), (b'e', 'quick library')])
+    damaged[start + (1 - newest) * 512 + 508] ^= 1
+    disk.write_bytes(damaged)
+    visit([(b'', 'home'), (b'ce', 'defaults')])
+    disk.write_bytes(saved)
+    visit([(b'e', 'page2'), (b'qde', 'quick workshop'), (b'de', 'workshop welcome'),
+           (b'q', 'bright workshop')], writes=True)
+    visit([(b'', 'bright workshop'), (b'e', 'workshop welcome'), (b'qae', 'page2'),
+           (b'qce', 'enabled'), (b'xqa', 'bright library'), (b'e', 'quick library'),
+           (b'qde', 'quick workshop'), (b'qce', 'enabled'), (b'p', 'disabled')], writes=True)
+    visit([(b'', 'home'), (b'ce', 'defaults')])
+    after = disk.read_bytes()
+    if after[:start] != original[:start] or after[end:] != original[end:]:
+        raise RuntimeError('preferences changed the filesystem or surrounding media')
+    # Never overwrite a future format, even after an explicit opt-in.
+    disk.write_bytes(original[:start] + b'HOSV2' + original[start + 5:])
+    visit([(b'ce', 'ram'), (b'pti', 'ram enabled'), (b'q', 'bright settings')])
+    visit([(b'ce', 'ram'), (b'pti', 'ram enabled')], missing=True)
 
 
 def check_desktop(disk, original, visit):
@@ -87,7 +141,8 @@ def check_desktop(disk, original, visit):
     disk.write_bytes(bytes(65536) + original[65536:])
     visit([(b'e', 'bad volume'), (b'qsekq', 'arcade door'), (b'we', 'bad volume')])
     disk.write_bytes(original[:65536] + bytes(len(original) - 65536))
-    visit([(b'sekq', 'arcade door'), (b'we', 'library')])
+    visit([(b'sekq', 'arcade door'), (b'we', 'library'), (b'qce', 'ram'), (b'pti', 'ram enabled')])
+    check_sessions(disk, original, visit)
 
 
 def check_workshop(disk, original, visit):
@@ -181,7 +236,7 @@ def main(qemu, machine, kernel, mode='readonly'):
 
         if mode == 'desktop':
             check_desktop(disk, original, visit)
-            print(f'{machine}: village routing, counters, handoffs, saves and media safeguards passed')
+            print(f'{machine}: village routing, counters, handoffs, saves, sessions and recovery passed')
             return
 
         if mode == 'writable':

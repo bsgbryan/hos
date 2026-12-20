@@ -21,7 +21,7 @@ use tock_registers::{
 };
 
 use crate::{
-  bsp::device_driver::{common::MMIODerefWrapper, uart_rx::{RxQueue, RX_INTERRUPTS}},
+  bsp::device_driver::{common::MMIODerefWrapper, uart_rx::{RxQueue, RX_INTERRUPTS}, uart_tx},
   exception::asynchronous::Local,
   interrupt::LocalIrq,
   console,
@@ -153,6 +153,15 @@ register_structs! {
   }
 }
 
+impl uart_tx::Registers for RegisterBlock {
+  fn full(&self) -> bool { self.FR.matches_all(FR::TXFF::SET) }
+  fn write_byte(&self, byte: u8) { self.DR.set(byte as u32); }
+  fn mask(&self) -> u32 { self.IMSC.get() }
+  fn set_mask(&self, mask: u32) { self.IMSC.set(mask); }
+  fn status(&self) -> u32 { self.MIS.get() }
+  fn clear(&self, bits: u32) { self.ICR.set(bits); }
+}
+
 type Registers = MMIODerefWrapper<RegisterBlock>;
 
 pub struct PL011Uart {
@@ -211,9 +220,8 @@ impl PL011Uart {
   }
 
   pub fn enable_rx_irq(&self) {
-    // RX threshold 1/8; receive timeout also wakes us for a single byte.
-    self.registers.IFLS.set(self.registers.IFLS.get() & !(7 << 3));
-    self.registers.IMSC.set(RX_INTERRUPTS);
+    self.registers.IFLS.set(uart_tx::thresholds(self.registers.IFLS.get()));
+    self.registers.IMSC.set(self.registers.IMSC.get() | RX_INTERRUPTS);
   }
 
   fn try_read(&self) -> Option<u8> {
@@ -221,15 +229,25 @@ impl PL011Uart {
     Some(self.registers.DR.get() as u8)
   }
 
-  pub fn handle_rx_irq(&self) -> bool {
-    // Publish readiness only after the queue is updated and its lock released.
-    self.rx.lock(|queue| {
-      queue.service(
-        self.registers.MIS.get(),
-        |pending| self.registers.ICR.set(pending),
-        || self.try_read(),
-      );
-      !queue.is_empty()
+  pub(crate) fn try_tx(&self, byte: u8) -> bool {
+    uart_tx::try_tx(&*self.registers, byte)
+  }
+
+  pub(crate) fn arm_tx(&self) -> bool {
+    Local.with_masked(|| uart_tx::arm(&*self.registers))
+  }
+
+  pub(crate) fn disarm_tx(&self) {
+    Local.with_masked(|| uart_tx::disarm(&*self.registers));
+  }
+
+  /// Return (RX queued, TX ready) after releasing the queue lock.
+  pub(crate) fn handle_irq(&self) -> (bool, bool) {
+    uart_tx::service(&*self.registers, |status| {
+      self.rx.lock(|queue| {
+        queue.service(status, |pending| self.registers.ICR.set(pending), || self.try_read());
+        !queue.is_empty()
+      })
     })
   }
 
@@ -270,9 +288,7 @@ impl driver::interface::DeviceDriver for PL011Uart {
 
 impl console::interface::Write for PL011Uart {
   fn try_write_char(&self, c: char) -> bool {
-    if self.registers.FR.matches_all(FR::TXFF::SET) { return false; }
-    self.registers.DR.set(c as u32);
-    true
+    self.try_tx(c as u8)
   }
 
   fn write_fmt(&self, args: core::fmt::Arguments) -> fmt::Result {

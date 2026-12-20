@@ -94,7 +94,7 @@ Pools and arenas are local, not `Sync`. Frame operations mask local IRQs on the 
 
 ## Cooperative tasks
 
-`src/runtime.rs` registers a fixed array of 1–64 tasks on core 0. Each index is a permanent ID in a 64-bit ready bitmap; bit 0 belongs to the console and bit 1 to completions. Each callback captures its own state and uses the shared kernel stack. No task heap, thread stack or periodic scheduler tick is required.
+`src/runtime.rs` registers a fixed array of 1–64 tasks on core 0. Each index is a permanent ID in a 64-bit ready bitmap; bit 0 belongs to echo, bit 1 to completions and bit 2 to the UART transmit task. Each callback captures its own state and uses the shared kernel stack. No task heap, thread stack or periodic scheduler tick is required.
 
 Publish the corresponding bit in `READY` to start a task or notify it from an interrupt. Repeated notifications coalesce, so store actual data in a queue. The dispatcher takes one snapshot and runs each selected task once in index order, with IRQs enabled. New notifications and yields go into the next snapshot. Only the empty check and `WFI` need to be atomic with respect to local IRQs.
 
@@ -104,7 +104,7 @@ Return one of the following from each bounded callback:
 - `Step::Yield` — run again next round, after other tasks in this round.
 - `Step::SleepUntil(at)` — wake at an absolute counter deadline or on an earlier external notification. Starting the next turn drops the previous alarm. An already elapsed deadline schedules the next round without sleeping.
 
-For example, to add another task inside `runtime::run`, register it after echo and completions:
+For example, to add another task inside `runtime::run`, register it after echo, completions and I/O:
 
 ```rust
 let mut remaining = 3;
@@ -115,19 +115,43 @@ let mut worker = || {
 let mut scheduler = Scheduler::new(&READY, clock, [
   Task::new(budget, &mut echo),
   Task::new(budget, &mut completions),
+  Task::new(budget, &mut io),
   Task::new(budget, &mut worker),
 ]);
-READY.publish(1 << 2);
+READY.publish(1 << 3);
 loop { dispatch(&mut scheduler); }
 ```
 
-Task budgets are **diagnostic, not preemptive**. `scheduler.tasks[id].stats` records turns, total and maximum elapsed counter ticks (including time interrupted), and turns exceeding the budget. A task that never returns blocks every other foreground task. Use nonblocking I/O and return `SleepUntil` rather than calling `sleep_for` or `Alarm::wait` inside a callback. The shared alarm table holds 16 alarms, not 64. Failure to arm a task returns its ID and timer error to the kernel, which stops with a diagnostic rather than silently losing the wakeup.
+Task budgets are **diagnostic, not preemptive**. `scheduler.tasks[id].stats` records turns, total and maximum elapsed counter ticks (including time interrupted), and turns exceeding the budget. A task that never returns blocks every other foreground task. Use nonblocking I/O and return `SleepUntil` rather than calling `sleep_for` or `Alarm::wait` inside a callback. The shared alarm table holds 16 alarms, not 64. Failure to arm a task returns its ID and timer error to the kernel. I/O reports `TimerUnavailable` for the affected request; other tasks stop the kernel with a diagnostic rather than silently losing the wakeup.
+
+## Asynchronous UART writes
+
+After startup, any core can submit a PL011 write. The queue copies 1–64 bytes per request into one of eight static slots, including the active transfer and echo. The caller can immediately reuse its buffer. A single non-transferable transmitter claimed by core 0 services these requests in submission order. Workers publish the I/O ready bit and use the existing boot-core interrupt path, never the device registers.
+
+```rust
+use crate::io::{self, Report, Status};
+
+fn finished(report: Report) {
+  if report.status != Status::Accepted {
+    // Only report.bytes bytes were accepted. Do not replay that prefix.
+  }
+}
+
+let id = io::write(b"hello\n", None, finished)?;
+// If no longer wanted, io::cancel(id) stops the remaining transfer.
+```
+
+- `io::write` takes an optional absolute physical-counter deadline, e.g. `Some(time::time_manager().deadline_after(duration)?)`. It returns an opaque ID or `Length`, `Deadline`, `Full` or `IdExhausted`. A rejected request queues no bytes and receives no callback. Yield before retrying a full queue.
+- `io::cancel(id)` returns false for an unknown, already stopped or retired request. Cancellation is serialized with FIFO service; it cannot recall bytes that hardware accepted. A slot is reclaimed when the foreground task processes the cancellation. Stopped or expired followers can complete before a stalled head without reordering transmitted data.
+- Accepted submissions deliver one `Report` via `Completion::Io` on core 0, with IRQs enabled and no queue lock held. A full completion channel retains one pending result and yields for space. `Accepted` means FIFO acceptance, **not** transmission of the final stop bit. Other outcomes are `Cancelled`, `TimedOut`, and `TimerUnavailable`. The report includes the ID, accepted byte count and elapsed counter ticks through terminal processing, not callback latency.
+- The dispatcher checks deadlines before each byte. While waiting for TX it uses at most one shared alarm for the earliest deadline, including queued requests. An earlier wake cancels that alarm. Timeouts are cooperative, not hard real-time guarantees. Undated writes and echo require no alarm.
+- `io::stats()` reports submitted and rejected writes, queue depth and peak, accepted bytes, completions, cancellations, timeouts, timer failures, FIFO stalls and total/maximum latency in counter ticks. Compare byte counts over a measured interval for throughput. Synchronous diagnostics are not included.
 
 ## UART interrupts and idle
 
 Only core 0 services peripheral interrupts. The Pi 3 routes BCM peripheral IRQ 57 through the local GPU interrupt route. The Pi 4 uses GIC-400 SPI 121 (interrupt ID 153). The kernel takes ownership of the controller, routes UART and physical timer interrupts and unmasks only IRQs at EL1. Debug, SError and FIQ stay masked.
 
-PL011 receive and receive-timeout interrupts move up to 32 bytes per handler into a static 256-byte queue. On overflow the oldest queued bytes are retained and new input is discarded. The handler never waits for input or prints. The echo task converts carriage return to newline and processes at most 16 characters per turn with a 1 ms budget. If TX is full, it retains the unsent character and retries after one 8N1 frame (11 µs at 921600 baud) or an earlier notification. Boot and panic diagnostics still use synchronous TX.
+PL011 receive and receive-timeout interrupts move up to 32 bytes per handler into a static 256-byte queue. On overflow the oldest queued bytes are retained and new input is discarded. The handler never waits for input or prints. The echo task converts carriage return to newline and processes at most 16 characters per turn with a 1 ms budget. If the asynchronous queue is full, echo retains its batch until a slot is released. The TX task attempts at most 16 bytes of one request per turn. On a full FIFO or unfinished batch it enables TX readiness at the half-full threshold and rechecks the flags to avoid losing a drain transition. If space is already available with no pending interrupt it yields. Otherwise the ISR masks and acknowledges TX and wakes the task. RX and TX are serviced from one masked-status snapshot. There is no baud-rate retry timer. Boot and panic diagnostics still use synchronous TX; diagnostic writes bypass the queue and may interleave with asynchronous output.
 
 When no tasks are ready, the foreground masks local IRQs across the bitmap check and `WFI`. An IRQ that arrives during this window stays pending and wakes the CPU. Restoring the IRQ mask lets the handler run before the next check. Local IRQ masking is not a substitute for cross-core mutual exclusion.
 
@@ -174,7 +198,8 @@ make test_scheduler    # Cooperative tasks, UART and shared timer wakeups
 make test_memory       # Synthetic FDT and unsupported-handoff boots
 make test_smp          # Concurrent frame ownership, cooperative yields and targeted IPIs
 make test_channels     # Frame round trip, completion wakeups and three-producer stress
-make test BSP=rpi3     # Host tests, BSP checks and all eight QEMU scenarios
+make test_io           # PL011 interrupts, remote writes, timeouts and backpressure
+make test BSP=rpi3     # Host tests, BSP checks and all nine QEMU scenarios
 make test BSP=rpi4     # Same checks for the Pi 4
 ```
 
@@ -191,6 +216,8 @@ make test BSP=rpi4     # Same checks for the Pi 4
 `make test_smp` builds under `target/smp-test/`. Three workers simultaneously hold distinct frame leases, reject timer registration, release their frames and resume yielded work. After an idle interval, a relay runs on cores 1, 2 and 3 in order. The test checks exactly two IRQs per worker, one timer and one UART IRQ on core 0, and live serial echo. Normal, timer and scheduler tests reject unexpected worker IRQs. All boot scenarios require the full online mask and verified stack guards.
 
 `make test_channels` builds a separate image under `target/channel-test/`. It fills the completion queue, recovers a rejected frame, moves it to core 1 through SPSC and returns it to core 0 via a completion. The worker writes a pattern before transfer. Core 0 checks the address, data and allocator counts, then verifies 512 ordered results from each worker. The harness withholds UART input until those callbacks finish, checks IRQ counts and verifies echo afterward. Host stress tests also exercise 200,000 SPSC transfers and 40,000 concurrent MPSC sends.
+
+`make test_io` uses a separate image in `target/io-test/`. It injects a full FIFO for alarm exhaustion and a 25 ms deadline using the real scheduler and physical timer. It then uses QEMU's real PL011 model for six 64-byte writes, a worker submission, cancellation, completion-channel saturation and echo recovery. QEMU must deliver exactly 18 TX refills, one deadline, one remote submission and one RX interrupt on core 0. This interrupt budget is for the emulator, not a physical-board throughput guarantee. Host tests cap queue storage at 1.5 KiB on the 64-bit host and check a 16-byte service budget, 10,000 interrupt cycles and 16,000 writes from four concurrent producers.
 
 `Kernel init` measures elapsed architectural counter time from just after vector setup through MMU, driver and boot checks, before diagnostic output. It excludes firmware, assembly startup and serial printing. QEMU timings are not hardware benchmarks. Discovery uses firmware reports, not a physical RAM test or a measurement of worst-case stack usage.
 

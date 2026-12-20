@@ -39,6 +39,16 @@ class BoardSelection(unittest.TestCase):
         self.assert_rejected('Conflicting BSPs. Enable only one of `bsp_rpi3` or `bsp_rpi4`.',
                              'bsp_rpi3', 'bsp_rpi4')
 
+    def test_async_io_images_have_no_unexpected_diagnostics(self):
+        for board in ('bsp_rpi3', 'bsp_rpi4'):
+            with self.subTest(board=board):
+                result = check_kernel(board, 'io_test')
+                self.assertEqual(result.returncode, 0, result.stderr + result.stdout)
+                messages = [event['message']['message'] for event in map(json.loads, result.stdout.splitlines())
+                            if event['reason'] == 'compiler-message'
+                            and event['message']['level'] in ('warning', 'error')]
+                self.assertEqual(messages, [])
+
     def test_each_board_alone(self):
         for board in ('bsp_rpi3', 'bsp_rpi4'):
             with self.subTest(board=board):

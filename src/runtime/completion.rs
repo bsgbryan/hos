@@ -15,6 +15,8 @@ pub enum Completion {
   Value(fn(usize), usize),
   /// Transfer a physical frame lease to core 0.
   Frame(fn(Frame), Frame),
+  /// Deliver the terminal state of an asynchronous device request.
+  Io(fn(crate::io::Report), crate::io::Report),
 }
 
 /// Schedule a callback on core 0 after SMP initialization. A full queue returns
@@ -36,6 +38,7 @@ pub(super) fn task() -> impl FnMut() -> Step {
     let more = receiver.drain_turn(BATCH, |message| match message {
       Completion::Value(run, value) => run(value),
       Completion::Frame(run, frame) => run(frame),
+      Completion::Io(run, report) => run(report),
     });
     if more { Step::Yield } else { Step::Wait }
   }

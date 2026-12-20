@@ -20,6 +20,7 @@ mod cpu;
 mod driver;
 mod exception;
 mod interrupt;
+pub mod io;
 pub mod memory;
 mod panic_wait;
 mod print;

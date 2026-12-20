@@ -8,6 +8,8 @@
 mod bcm;
 mod common;
 mod uart_rx;
+mod uart_tx;
+pub(crate) use uart_tx::Owner as TxOwner;
 
 #[cfg(any(feature = "bsp_rpi3", feature = "bsp_rpi4"))]
 pub use bcm::*;

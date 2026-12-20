@@ -202,32 +202,32 @@ fn rejects_zero_budget() { Task::new(0, &mut || Step::Wait); }
 #[test]
 fn echo_yields_after_a_bounded_batch_then_waits_when_empty() {
   let mut echo = Echo::default();
-  let mut input = "0123456789abcdefg".chars();
-  let mut output = String::new();
-  for expected in [Step::Yield, Step::Wait] {
-    let step = echo.step(|| input.next(), |c| { output.push(c); true }, || unreachable!());
-    assert_eq!(step, expected);
-    if step == Step::Yield { assert_eq!(output.len(), 16); }
+  let mut input = (0..=255u8).map(char::from);
+  let mut output = vec![];
+  for n in 1..=16 {
+    let step = echo.step(|| input.next(), |bytes| { output.extend_from_slice(bytes); true });
+    assert_eq!(step, Step::Yield);
+    assert_eq!(output.len(), n * 16);
   }
-  assert_eq!(output, "0123456789abcdefg");
-  assert_eq!(echo.step(|| None, |_| unreachable!(), || unreachable!()), Step::Wait);
+  assert_eq!(output, (0..=255u8).collect::<Vec<_>>());
+  assert_eq!(echo.step(|| None, |_| unreachable!()), Step::Wait);
 }
 
 #[test]
-fn tx_backpressure_retains_one_byte_without_reordering_or_spinning() {
+fn short_echo_batch_returns_to_idle_without_an_extra_turn() {
+  let mut echo = Echo::default();
+  let mut input = "ok".chars();
+  assert_eq!(echo.step(|| input.next(), |bytes| { assert_eq!(bytes, b"ok"); true }), Step::Wait);
+}
+
+#[test]
+fn tx_backpressure_retains_the_batch_until_space_notification_without_an_alarm() {
   let mut echo = Echo::default();
   let mut input = "abc".chars();
-  let mut output = String::new();
-  let step = echo.step(|| input.next(), |c| {
-    if c == 'b' { return false; }
-    output.push(c);
-    true
-  }, || 50);
-  assert_eq!(step, Step::SleepUntil(50));
-  assert_eq!(output, "a");
-  assert_eq!(echo.step(|| unreachable!(), |_| false, || 70), Step::SleepUntil(70));
-  assert_eq!(echo.step(|| input.next(), |c| { output.push(c); true }, || unreachable!()), Step::Wait);
-  assert_eq!(output, "abc");
+  assert_eq!(echo.step(|| input.next(), |bytes| { assert_eq!(bytes, b"abc"); false }), Step::Wait);
+  assert_eq!(echo.step(|| unreachable!(), |_| false), Step::Wait);
+  assert_eq!(echo.step(|| unreachable!(), |bytes| { assert_eq!(bytes, b"abc"); true }), Step::Yield);
+  assert_eq!(echo.step(|| None, |_| unreachable!()), Step::Wait);
 }
 
 #[test]

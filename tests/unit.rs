@@ -27,6 +27,10 @@ fn guard_requires_level_three_translation_faults_for_both_accesses() {
 mod controllers;
 #[path = "../src/bsp/device_driver/uart_rx.rs"]
 mod uart_rx;
+#[path = "../src/bsp/device_driver/uart_tx.rs"]
+mod uart_tx;
+#[path = "../src/io.rs"]
+mod io;
 mod irq;
 #[path = "../src/runtime/scheduler.rs"]
 mod scheduler;

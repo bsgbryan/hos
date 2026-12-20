@@ -30,11 +30,28 @@ pub fn handle_irq() -> Result<(), u32> {
   let core = crate::smp::current_core();
   if core != 0 { return super::handle_worker_irq(core); }
   controller().dispatch(|| {
-    if PL011_UART.handle_rx_irq() { crate::runtime::wake_console(); }
+    let (rx, tx) = PL011_UART.handle_irq();
+    if rx { crate::runtime::wake_console(); }
+    if tx { crate::runtime::tx_ready(); }
   }, crate::time::handle_irq)
 }
 
 static PL011_UART: device_driver::PL011Uart = unsafe { device_driver::PL011Uart::new(mmio::PL011_UART_START) };
+
+/// Non-transferable access to the asynchronous half of the console writer.
+pub(crate) struct Transmitter(core::marker::PhantomData<*mut ()>);
+
+impl Transmitter {
+  pub(crate) fn claim() -> Result<Self, &'static str> {
+    static OWNER: device_driver::TxOwner = device_driver::TxOwner::new();
+    OWNER.claim(crate::smp::current_core())?;
+    Ok(Self(core::marker::PhantomData))
+  }
+
+  pub(crate) fn try_tx(&self, byte: u8) -> bool { PL011_UART.try_tx(byte) }
+  pub(crate) fn arm(&self) -> bool { PL011_UART.arm_tx() }
+  pub(crate) fn disarm(&self) { PL011_UART.disarm_tx(); }
+}
 
 static GPIO: device_driver::GPIO = unsafe { device_driver::GPIO::new(mmio::GPIO_START) };
 

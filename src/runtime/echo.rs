@@ -4,24 +4,25 @@ use super::scheduler::Step;
 
 #[derive(Default)]
 pub struct Echo {
-  pending: Option<char>,
+  bytes: [u8; 16],
+  len: usize,
 }
 
 impl Echo {
-  /// Bound both successful sends and FIFO checks, even under continuous input.
-  pub fn step(
-    &mut self,
-    mut read: impl FnMut() -> Option<char>,
-    mut send: impl FnMut(char) -> bool,
-    retry_at: impl FnOnce() -> u64,
-  ) -> Step {
-    for _ in 0..16 {
-      let Some(c) = self.pending.take().or_else(&mut read) else { return Step::Wait; };
-      if !send(c) {
-        self.pending = Some(c);
-        return Step::SleepUntil(retry_at());
+  /// A full device queue registers a space wakeup. Retain the batch until it
+  /// is accepted and never consume later RX data ahead of it.
+  pub fn step(&mut self, mut read: impl FnMut() -> Option<char>, send: impl FnOnce(&[u8]) -> bool) -> Step {
+    let retry = self.len != 0;
+    if !retry {
+      while self.len < self.bytes.len() {
+        let Some(c) = read() else { break };
+        self.bytes[self.len] = c as u8;
+        self.len += 1;
       }
     }
-    Step::Yield
+    if self.len == 0 || !send(&self.bytes[..self.len]) { return Step::Wait; }
+    let more = retry || self.len == self.bytes.len();
+    self.len = 0;
+    if more { Step::Yield } else { Step::Wait }
   }
 }

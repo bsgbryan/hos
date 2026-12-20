@@ -2,11 +2,13 @@
 
 //! Statically composed, boot-core cooperative runtime.
 
-mod scheduler;
+pub(crate) mod scheduler;
 pub(crate) mod completion;
 #[cfg(feature = "channel_test")]
 mod channel_test;
 mod echo;
+#[cfg(feature = "io_test")]
+mod io_test;
 #[cfg(feature = "scheduler_test")]
 mod self_test;
 
@@ -19,6 +21,21 @@ use scheduler::{Clock, ReadySet, Scheduler, Task};
 
 static READY: ReadySet = ReadySet::new();
 const CONSOLE: u64 = 1 << 0;
+const IO_TASK: usize = 2;
+
+pub fn wake_io() { READY.publish(1 << IO_TASK); }
+
+pub fn tx_ready() {
+  #[cfg(feature = "io_test")]
+  io_test::TX_IRQS.fetch_add(1, core::sync::atomic::Ordering::Relaxed);
+  wake_io();
+}
+
+pub fn notify_io() {
+  READY.publish_and_notify(1 << IO_TASK, || {
+    if crate::smp::current_core() != 0 { crate::bsp::notify_boot(); }
+  });
+}
 
 pub fn wake_console() { READY.publish(CONSOLE); }
 pub fn wake_tasks(bits: u64) { READY.publish(bits); }
@@ -35,6 +52,10 @@ impl Clock for TimeManager {
 
 fn dispatch<const N: usize>(scheduler: &mut Scheduler<'_, TimeManager, N>) {
   if let Err((id, error)) = scheduler.round(&Local) {
+    if id == IO_TASK {
+      crate::io::alarm_failed();
+      return;
+    }
     panic!("Task {id} could not arm its wakeup: {error:?}");
   }
 }
@@ -42,26 +63,25 @@ fn dispatch<const N: usize>(scheduler: &mut Scheduler<'_, TimeManager, N>) {
 pub fn run(uart: &'static dyn All) -> ! {
   let clock = time_manager();
   let mut state = echo::Echo::default();
-  let mut echo = || state.step(
-    || uart.try_read_char(),
-    |c| uart.try_write_char(c),
-    // 8N1: one 10-bit frame at 921600 baud, rounded up to microseconds.
-    || clock.deadline_after(core::time::Duration::from_micros(11)).expect("TX retry deadline"),
-  );
+  let mut echo = || state.step(|| uart.try_read_char(), crate::io::echo);
+  let mut io = crate::io::task();
   let budget = u64::from(clock.frequency().get()).div_ceil(1000); // 1 ms
 
   let mut completions = completion::task();
   #[cfg(feature = "channel_test")]
   channel_test::start();
+  #[cfg(feature = "io_test")]
+  io_test::start(&mut echo, &mut completions, budget);
 
   #[cfg(feature = "scheduler_test")]
-  self_test::run(&mut echo, &mut completions, budget);
+  self_test::run(&mut echo, &mut completions, &mut io, budget);
 
   #[cfg(not(feature = "scheduler_test"))]
   {
     let mut scheduler = Scheduler::new(&READY, clock, [
       Task::new(budget, &mut echo),
       Task::new(budget, &mut completions),
+      Task::new(budget, &mut io),
     ]);
     crate::info!("HOS ready: UART echo");
     loop { dispatch(&mut scheduler); }

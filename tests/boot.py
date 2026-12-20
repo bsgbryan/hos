@@ -96,6 +96,20 @@ with tempfile.TemporaryDirectory() as trace_dir, subprocess.Popen(
                 expect(b'^' + re.escape(sent.replace(b'\r', b'\n')))
             if pending or select.select([vm.stdout], [], [], 0.02)[0]:
                 raise RuntimeError('Unexpected extra serial output after echo')
+        elif mode == 'io':
+            expect(b'IO: timer exhaustion and stalled deadline verified\n')
+            expect(b'IO: Length, Full and duplicate cancellation verified\n')
+            expect(b'HOS ready: UART echo\n')
+            expected = b''.join(bytes([c]) * 64 for c in b'ABCDEF') + b'OK\n'
+            expect(b'^' + re.escape(expected))
+            expect(b'IO: 18 TX interrupts, 387 bytes, callbacks and recovery verified\n')
+            if vm.stdin is None or vm.stdout is None:
+                raise RuntimeError('QEMU serial pipes are unavailable')
+            vm.stdin.write(b'!')
+            vm.stdin.flush()
+            expect(b'^!')
+            if pending or select.select([vm.stdout], [], [], 0.02)[0]:
+                raise RuntimeError('Unexpected output after TX recovery')
         elif mode == 'channels':
             expect(b'HOS ready: UART echo\n')
             expect(b'Channels: FIFO and full-queue ownership verified')
@@ -176,7 +190,7 @@ with tempfile.TemporaryDirectory() as trace_dir, subprocess.Popen(
         except subprocess.TimeoutExpired:
             vm.kill()
             vm.wait(timeout=2)
-    if mode in ('normal', 'timers', 'scheduler', 'smp', 'channels'):
+    if mode in ('normal', 'timers', 'scheduler', 'smp', 'channels', 'io'):
         trace = (Path(trace_dir) / 'qemu.log').read_bytes()
         if not re.search(rb'\bwfi\b', trace):
             raise RuntimeError('No WFI in the executed instruction blocks')
@@ -184,11 +198,15 @@ with tempfile.TemporaryDirectory() as trace_dir, subprocess.Popen(
         for core in (1, 2, 3):
             count = trace.count(f'[IRQ] on CPU {core}'.encode())
             expected = {2} if mode == 'smp' else {0}
+            if mode == 'io' and core == 2:
+                expected = {1}
             if mode == 'channels':
                 # Core 1 can still be finishing its frame callback when the next job arrives.
                 expected = {1, 2} if core == 1 else {1}
             if count not in expected:
                 raise RuntimeError(f'Expected {expected} IPIs on CPU {core}, got {count}')
+        if mode == 'io' and irqs != 21:
+            raise RuntimeError(f'Expected 18 TX, one timer, one remote submission and one RX IRQ, got {irqs}')
         if mode == 'channels' and not 2 <= irqs <= 1538:
             raise RuntimeError(f'Expected remote completions and UART without an IRQ storm, got {irqs}')
         if mode == 'smp' and irqs != 2:

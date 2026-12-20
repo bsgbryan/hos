@@ -51,6 +51,28 @@ The opt-in `adventure` image uses the same Kenney Micro Roguelike 1.4 CC0 atlas 
 
 `make explorer_image` verifies the same [Kenney Micro Roguelike 1.4 CC0 atlas](THIRD_PARTY.md#micro-roguelike-artwork) and copies its original notice to `target/explorer/<BSP>/Kenney-CC0.txt`. Include it with the software notices. The [demo generator](tools/library_disk.py) builds HOSFS media from examples and a story written for this phase with ChatGPT assistance. It does not sample user files or adventure saves. Images supplied through `LIBRARY` are not release artifacts.
 
+## v0.27.0 review
+
+**Decision: retain the recorded grants. No new commercial permission or PolyForm designation.** The [inventory](LICENSES/inventory.tsv) maps exact paths to the following review groups. Groups describe introduction and purpose, not independent ownership or permanent package boundaries. `base` covers the tree at `ce57ed2` (including the prior remediation above); `integration` identifies its paths modified through `54141e4`. Compare `git diff --name-status ce57ed2 54141e4`: 44 additions (40 dual-marked sources and four art/notice paths), 27 modifications, no deletions. All 124 code paths at `54141e4` carry the dual identifier; 40 credit Andre Richter. No removal of existing copyright or tutorial modification lines appeared in that diff. See [prior source history and unresolved RusPiRo attribution](THIRD_PARTY.md#tutorial-lineage). This is a path, notice and recorded-history review, not a line-by-line originality audit.
+
+| Group | Evidence and treatment |
+| --- | --- |
+| `block` | `5972c68`: SDHCI, RAM and dispatch extend the existing kernel's board, channel and scheduler interfaces. Keep with the foundation. |
+| `hosfs` | `5354190`, `7245295`: HOSFS and recovery build on block storage and frames. Keep the current service and tests together. Review any standalone filesystem extraction separately. |
+| `ecs` | `d7acf10`: world, runner and tests. A reusable world could be a future boundary; separate it from scheduler and channel integration first. |
+| `simulation` | `36ab0a1`: headless gameplay, timing and checkpoints. Review future game logic separately from UART and filesystem adapters. |
+| `graphics` | `aaa4230`, `ae543a7`: mailbox, raster, presentation, conversion and tests. Board setup belongs with the kernel; future renderer work is a candidate, not the atlas. |
+| `kenney` | `aaa4230`: Kenney authored Micro Roguelike 1.4, supplied by Bryan. Original PNG, notes, CC0 evidence and generated atlas retain their separate treatment above. |
+| `adventure` | `7922cb8`: quest, scene, checkpoint integration and fixtures. Future game content is a candidate; shared timing, HOSFS and Kenney material are not automatically part of that boundary. |
+| `explorer` | `54141e4`: browser, reader, library scene, adapter, generated demo story and tests. Review application and content rights separately from HOSFS and the art. |
+| `integration` | Existing kernel entry, MMU, board and runtime glue, tests, tools, build, editor and policy documents. Includes wiki index `a10262b`, host alignment `cd998c7`, ignore rule `6d87106` and editor checks `563c7b1`. Keep prior notices, including changes within files. |
+
+Bryan Maynard directed the phases. Implementation commit messages record ChatGPT assistance with code, tests and documentation; Git identities are not authorship evidence. No new third-party implementation was identified in the recorded additions. No independent rights clearance, assignment or permission to restrict these groups is established. At review, local `origin/main` pointed to `6d87106` (through graphics); `7922cb8`, `563c7b1` and `54141e4` were ahead. No local tags were present. Remote releases, other copies, external agreements and actual distribution are unverified. **Before publishing the pending applications**, Bryan should confirm distribution history, human contributions, licensor, permissions and intended boundaries; consult rightsholders or counsel on uncertainty, including protectability of AI-assisted material. Do not infer that a local commit can be relicensed.
+
+### Review changes in this phase
+
+Bryan requested the controls, version increment and stronger instructions. ChatGPT extended existing HOS host diagnostics (`tests/licensing.py`, `Makefile`) and licensing documentation (`LICENSES/inventory.tsv`, `AGENTS.md`, `CONTRIBUTING.md`, `LICENSING.md`, `PROVENANCE.md`, `README.md`); `Cargo.toml` and `Cargo.lock` advance the same package. `review` denotes the two added paths. The test is specific to this checkout's existing build and notice rules, not a standalone licensing product. The inventory records existing facts, not new permissions. These extensions follow the existing tests/docs policy; no external implementation imported or separate grant claimed. Human review and external wiki/release updates remain pending.
+
 ## Before distributing
 
 Ship the relevant source and runtime notices alongside the raw image, not just in a Git checkout: [MIT](LICENSE-MIT), [Apache-2.0](LICENSE-APACHE), [third-party credits](THIRD_PARTY.md), and [compiler-builtins terms](LICENSES/Rust-compiler-builtins.txt). Preserve the notices in source distributions. Refresh the inventory for any new version, toolchain, bundled firmware, board files, SDK or host tools. No firmware, physical device, third-party chainloader, or commercial bundle was audited. LTO can obscure origins. Do not treat these checks as an exhaustive license scan or as authority to relicense the tree.

@@ -1,0 +1,145 @@
+path	group	kind	sha256
+.gitignore	integration	metadata	-
+.zed/settings.json	integration	metadata	-
+AGENTS.md	integration	document	-
+CONTRIBUTING.md	integration	document	-
+Cargo.lock	integration	metadata	-
+Cargo.toml	integration	metadata	-
+LICENSE-APACHE	base	license	a60eea817514531668d7e00765731449fe14d059d3249e0bc93b36de45f759f2
+LICENSE-MIT	base	license	0048aeb112c9266740e87c9a7d889ff677084f0655c4fd09d2b56d2232dbbf42
+LICENSES/PolyForm-Noncommercial-1.0.0.txt	base	license	ffcca38841adb694b6f380647e15f17c446a4d1656fed51a1e2041d064c94cc8
+LICENSES/Rust-compiler-builtins.txt	base	license	ab6eec6caf0fa5775e411c7a8bc6a45c4ef2956b0980b157ab74fc5cd62a928b
+LICENSES/inventory.tsv	review	document	-
+LICENSING.md	integration	document	-
+Makefile	integration	MIT OR Apache-2.0	2ce2770cd04e7ccc1d3cf61543f471b750e211fff964f093d19d2883eb04b9e1
+PROVENANCE.md	integration	document	-
+README.md	integration	document	-
+THIRD_PARTY.md	integration	credits	210a4662e79554dad6df956bbb75c35ca99d47583d76457e108b612060d03afb
+assets/kenney_micro-roguelike/License.txt	kenney	CC0-1.0	28329ee2bea78a87124532ff0b9c313733df03456c724524ae256d885ddacbac
+assets/kenney_micro-roguelike/Tilemap/colored_tilemap_packed.png	kenney	CC0-1.0	a3ef37b07dfee7367f17513d0d3ff1256e2cc208af76bd094666b61db69d3812
+assets/kenney_micro-roguelike/Tilesheet.txt	kenney	CC0-1.0	adb41b06f9fbffd1e3e24dbb3266dae45ba9088399bf0cfb4a95ce9959714a69
+build.rs	integration	MIT OR Apache-2.0	7bd2447a6b4dbc2dd2275e49a36cfb21c8951f7c2411bf53cfaab083adff8fc5
+src/_arch/aarch64/cpu.rs	base	MIT OR Apache-2.0	7a5d31f64f9dd134d11a46d1f60eccc8b76e6255dbd0b59dba6e74c08aa7cf43
+src/_arch/aarch64/cpu/boot.rs	base	MIT OR Apache-2.0	767e5930730bb16517e30698ecd442c6a37b0f854b6c4249c066a84219450547
+src/_arch/aarch64/cpu/boot.s	base	MIT OR Apache-2.0	baf1697e53fd01408c0fb93515a7fa641d0848733637ddfea8367945bf8985fc
+src/_arch/aarch64/cpu/boot_controls.rs	base	MIT OR Apache-2.0	-
+src/_arch/aarch64/exception.rs	base	MIT OR Apache-2.0	7a5d31f64f9dd134d11a46d1f60eccc8b76e6255dbd0b59dba6e74c08aa7cf43
+src/_arch/aarch64/exception.s	base	MIT OR Apache-2.0	15283b62e8a030576483a2a26ab80eddb4c9507244f84873c09cd73835e19a4b
+src/_arch/aarch64/exception/asynchronous.rs	base	MIT OR Apache-2.0	7a5d31f64f9dd134d11a46d1f60eccc8b76e6255dbd0b59dba6e74c08aa7cf43
+src/_arch/aarch64/exception/status.rs	base	MIT OR Apache-2.0	7a5d31f64f9dd134d11a46d1f60eccc8b76e6255dbd0b59dba6e74c08aa7cf43
+src/_arch/aarch64/memory/mmu.rs	integration	MIT OR Apache-2.0	7a5d31f64f9dd134d11a46d1f60eccc8b76e6255dbd0b59dba6e74c08aa7cf43
+src/_arch/aarch64/memory/mmu/descriptor.rs	base	MIT OR Apache-2.0	-
+src/_arch/aarch64/memory/mmu/translation_table.rs	integration	MIT OR Apache-2.0	1787f8a64605ed8d244f0cf608d21db706145655328ef1debe23f69e0a4003df
+src/_arch/aarch64/memory/mmu_controls.rs	base	MIT OR Apache-2.0	-
+src/_arch/aarch64/time.rs	base	MIT OR Apache-2.0	7a5d31f64f9dd134d11a46d1f60eccc8b76e6255dbd0b59dba6e74c08aa7cf43
+src/_arch/aarch64/timer_controls.rs	base	MIT OR Apache-2.0	-
+src/adventure.rs	adventure	MIT OR Apache-2.0	a875ee3f6592d52255833109af5adf902a453e9ea51a567200213fc5ea3f8d5b
+src/block.rs	block	MIT OR Apache-2.0	-
+src/block/sd.rs	block	MIT OR Apache-2.0	-
+src/block/service.rs	block	MIT OR Apache-2.0	-
+src/block/tests.rs	block	MIT OR Apache-2.0	-
+src/bsp.rs	base	MIT OR Apache-2.0	648be7f0dd4601cb10972b3547f4775c336e758d8d4520db32363adc9e3571a7
+src/bsp/device_driver.rs	base	MIT OR Apache-2.0	7a5d31f64f9dd134d11a46d1f60eccc8b76e6255dbd0b59dba6e74c08aa7cf43
+src/bsp/device_driver/bcm.rs	base	MIT OR Apache-2.0	7a5d31f64f9dd134d11a46d1f60eccc8b76e6255dbd0b59dba6e74c08aa7cf43
+src/bsp/device_driver/bcm/bcm2xxx_gpio.rs	base	MIT OR Apache-2.0	7a5d31f64f9dd134d11a46d1f60eccc8b76e6255dbd0b59dba6e74c08aa7cf43
+src/bsp/device_driver/bcm/bcm2xxx_pl011_uart.rs	base	MIT OR Apache-2.0	7a5d31f64f9dd134d11a46d1f60eccc8b76e6255dbd0b59dba6e74c08aa7cf43
+src/bsp/device_driver/common.rs	base	MIT OR Apache-2.0	60c7b4b919e607a7feb19d11e699c9a82a7bdca57d15a88015c5e589b858b01c
+src/bsp/device_driver/uart_rx.rs	base	MIT OR Apache-2.0	-
+src/bsp/device_driver/uart_tx.rs	base	MIT OR Apache-2.0	-
+src/bsp/raspberrypi.rs	base	MIT OR Apache-2.0	7a5d31f64f9dd134d11a46d1f60eccc8b76e6255dbd0b59dba6e74c08aa7cf43
+src/bsp/raspberrypi/cpu.rs	base	MIT OR Apache-2.0	7a5d31f64f9dd134d11a46d1f60eccc8b76e6255dbd0b59dba6e74c08aa7cf43
+src/bsp/raspberrypi/driver.rs	base	MIT OR Apache-2.0	7a5d31f64f9dd134d11a46d1f60eccc8b76e6255dbd0b59dba6e74c08aa7cf43
+src/bsp/raspberrypi/interrupt.rs	base	MIT OR Apache-2.0	-
+src/bsp/raspberrypi/kernel.ld	base	MIT OR Apache-2.0	4a62c0d6ef9a25d9c632df7ba4df4aa57363db03d1c2ee0aefa62d0eb15eb74e
+src/bsp/raspberrypi/memory.rs	integration	MIT OR Apache-2.0	7a5d31f64f9dd134d11a46d1f60eccc8b76e6255dbd0b59dba6e74c08aa7cf43
+src/bsp/raspberrypi/memory/mmu.rs	integration	MIT OR Apache-2.0	7a5d31f64f9dd134d11a46d1f60eccc8b76e6255dbd0b59dba6e74c08aa7cf43
+src/channel.rs	base	MIT OR Apache-2.0	-
+src/channel/mpsc.rs	base	MIT OR Apache-2.0	-
+src/channel/spsc.rs	base	MIT OR Apache-2.0	-
+src/common.rs	base	MIT OR Apache-2.0	60c7b4b919e607a7feb19d11e699c9a82a7bdca57d15a88015c5e589b858b01c
+src/console.rs	base	MIT OR Apache-2.0	f841c68435da3c38be0bfdc9091e9417853fbffd894cade80d8f42a50d4525ff
+src/cpu.rs	base	MIT OR Apache-2.0	60c7b4b919e607a7feb19d11e699c9a82a7bdca57d15a88015c5e589b858b01c
+src/cpu/boot.rs	base	MIT OR Apache-2.0	7b19742843ef282e94903edd8ddf26d69bbb75f7a0ea5c7f2bd30aecc7a2680f
+src/display.rs	graphics	MIT OR Apache-2.0	-
+src/driver.rs	base	MIT OR Apache-2.0	7a5d31f64f9dd134d11a46d1f60eccc8b76e6255dbd0b59dba6e74c08aa7cf43
+src/ecs.rs	ecs	MIT OR Apache-2.0	-
+src/ecs/runner.rs	ecs	MIT OR Apache-2.0	-
+src/ecs/tests.rs	ecs	MIT OR Apache-2.0	-
+src/exception.rs	base	MIT OR Apache-2.0	60c7b4b919e607a7feb19d11e699c9a82a7bdca57d15a88015c5e589b858b01c
+src/exception/asynchronous.rs	base	MIT OR Apache-2.0	60c7b4b919e607a7feb19d11e699c9a82a7bdca57d15a88015c5e589b858b01c
+src/explorer.rs	explorer	MIT OR Apache-2.0	-
+src/fs.rs	hosfs	MIT OR Apache-2.0	-
+src/fs/native.rs	hosfs	MIT OR Apache-2.0	-
+src/fs/service.rs	hosfs	MIT OR Apache-2.0	-
+src/fs/tests.rs	hosfs	MIT OR Apache-2.0	-
+src/graphics.rs	graphics	MIT OR Apache-2.0	85f2e4ddf4846145f646d4b0a25b8e52b1466f32c098e642eda2906dbbb82473
+src/interrupt.rs	base	MIT OR Apache-2.0	-
+src/io.rs	base	MIT OR Apache-2.0	-
+src/io/service.rs	base	MIT OR Apache-2.0	-
+src/io/tests.rs	base	MIT OR Apache-2.0	-
+src/kenney.bin	kenney	CC0-1.0	cd1bfeabcca2dd8a1223ce0a859b1c3c3bd0f122670e4c9f72c5bf02c7ce5640
+src/library.rs	explorer	MIT OR Apache-2.0	c4bbf1b73913abd08ca31f46f34c1990236249fc5b9442b28b524cbf18246293
+src/main.rs	integration	MIT OR Apache-2.0	7a5d31f64f9dd134d11a46d1f60eccc8b76e6255dbd0b59dba6e74c08aa7cf43
+src/memory.rs	base	MIT OR Apache-2.0	1e479f50408adc8245d35148769189a70ae9aedd75971e33b74a71b7932a851d
+src/memory/arena.rs	base	MIT OR Apache-2.0	-
+src/memory/fdt.rs	base	MIT OR Apache-2.0	-
+src/memory/mmu.rs	integration	MIT OR Apache-2.0	60c7b4b919e607a7feb19d11e699c9a82a7bdca57d15a88015c5e589b858b01c
+src/memory/mmu/layout.rs	integration	MIT OR Apache-2.0	1787f8a64605ed8d244f0cf608d21db706145655328ef1debe23f69e0a4003df
+src/memory/physical.rs	base	MIT OR Apache-2.0	-
+src/memory/pool.rs	base	MIT OR Apache-2.0	-
+src/panic_wait.rs	base	MIT OR Apache-2.0	7a5d31f64f9dd134d11a46d1f60eccc8b76e6255dbd0b59dba6e74c08aa7cf43
+src/print.rs	base	MIT OR Apache-2.0	7a5d31f64f9dd134d11a46d1f60eccc8b76e6255dbd0b59dba6e74c08aa7cf43
+src/raster.rs	graphics	MIT OR Apache-2.0	f3e4255d030784a63743fc0f9cb78b9ca91f1139b31c54b125977b1e3f458f7d
+src/reader.rs	explorer	MIT OR Apache-2.0	-
+src/runtime.rs	integration	MIT OR Apache-2.0	-
+src/runtime/block_test.rs	block	MIT OR Apache-2.0	-
+src/runtime/channel_test.rs	base	MIT OR Apache-2.0	-
+src/runtime/checkpoint.rs	adventure	MIT OR Apache-2.0	-
+src/runtime/completion.rs	integration	MIT OR Apache-2.0	-
+src/runtime/echo.rs	base	MIT OR Apache-2.0	-
+src/runtime/ecs_test.rs	ecs	MIT OR Apache-2.0	-
+src/runtime/explorer.rs	explorer	MIT OR Apache-2.0	-
+src/runtime/fs_test.rs	hosfs	MIT OR Apache-2.0	-
+src/runtime/io_test.rs	base	MIT OR Apache-2.0	-
+src/runtime/scheduler.rs	base	MIT OR Apache-2.0	-
+src/runtime/self_test.rs	integration	MIT OR Apache-2.0	-
+src/runtime/sim_test.rs	simulation	MIT OR Apache-2.0	-
+src/runtime/simulation.rs	simulation	MIT OR Apache-2.0	-
+src/scene.rs	adventure	MIT OR Apache-2.0	397c83a9dde86da5a7aa041acbc7071f98a1e7f35a58b1456f9e6b07eec1e0ba
+src/sim.rs	simulation	MIT OR Apache-2.0	-
+src/sim/clock.rs	simulation	MIT OR Apache-2.0	-
+src/sim/tests.rs	simulation	MIT OR Apache-2.0	-
+src/smp.rs	base	MIT OR Apache-2.0	-
+src/smp/platform.rs	base	MIT OR Apache-2.0	-
+src/smp/self_test.rs	base	MIT OR Apache-2.0	-
+src/synchronization.rs	base	MIT OR Apache-2.0	30551757bc7c470e3b17ac9f863396320a01a7c98530cd7bc518a88b5b19029d
+src/time.rs	base	MIT OR Apache-2.0	60c7b4b919e607a7feb19d11e699c9a82a7bdca57d15a88015c5e589b858b01c
+src/time/deadline.rs	base	MIT OR Apache-2.0	-
+src/time/self_test.rs	base	MIT OR Apache-2.0	-
+tests/adventure_boot.py	adventure	MIT OR Apache-2.0	9d7c92cbe9165af65fa1669622569a36c6fab5aeaeb7b0016dc622f850f946be
+tests/boot.py	integration	MIT OR Apache-2.0	-
+tests/boot_entry.py	base	MIT OR Apache-2.0	-
+tests/bsp_diagnostics.py	integration	MIT OR Apache-2.0	-
+tests/checkpoint.rs	adventure	MIT OR Apache-2.0	-
+tests/controls.rs	base	MIT OR Apache-2.0	-
+tests/descriptors.rs	integration	MIT OR Apache-2.0	-
+tests/explorer_boot.py	explorer	MIT OR Apache-2.0	a0cb6baa38936677783b7678bd0b92d4e678915bc4932aa8b2432bf841bc1a2d
+tests/fs_boot.py	hosfs	MIT OR Apache-2.0	-
+tests/graphics_boot.py	graphics	MIT OR Apache-2.0	b17b87be5a35b1b492060d3e28e4498df866b009364bb26756f6043aaf73b258
+tests/irq/ipi.rs	base	MIT OR Apache-2.0	-
+tests/irq/mod.rs	base	MIT OR Apache-2.0	-
+tests/kenney_test.py	graphics	MIT OR Apache-2.0	-
+tests/library_disk_test.py	explorer	MIT OR Apache-2.0	-
+tests/licensing.py	review	MIT OR Apache-2.0	-
+tests/memory.dts	base	MIT OR Apache-2.0	-
+tests/register_io.rs	base	MIT OR Apache-2.0	-
+tests/runtime/mod.rs	base	MIT OR Apache-2.0	-
+tests/sim_boot.py	simulation	MIT OR Apache-2.0	-
+tests/status.rs	base	MIT OR Apache-2.0	-
+tests/time/mod.rs	base	MIT OR Apache-2.0	-
+tests/unit.rs	integration	MIT OR Apache-2.0	-
+tools/kenney.py	graphics	MIT OR Apache-2.0	e3e1a619e1562154df486c8f54ae1eea4a7ce979da3ccc2edeb5dc712efc7c24
+tools/library_disk.py	explorer	MIT OR Apache-2.0	-
+tools/quest_disk.py	adventure	MIT OR Apache-2.0	-
+tools/test_uart.py	integration	MIT OR Apache-2.0	-
+tools/uart.py	base	MIT OR Apache-2.0	a57085dc1790f1da3e5a04bcf59bbfae574feb9b74c58e4a54a7f89f26dfe9a3

@@ -92,6 +92,8 @@ The [world](src/adventure.rs) derives terrain, decoration, objects and collision
 
 The current HOS kernel remains available under [MIT](LICENSE-MIT) or [Apache-2.0](LICENSE-APACHE), including for commercial use. The noncommercial policy is for separately approved future components only. Read the [licensing boundaries](LICENSING.md) and [contribution policy](CONTRIBUTING.md) before submitting work.
 
+Run `make test_licensing` in a Git checkout with Python 3.11+ to check [reviewed paths and notices](LICENSING.md#inventory-review). This also runs with `make test_diagnostics` and `make test`. The [v0.27 review](PROVENANCE.md#v0270-review) identifies candidates for future decisions; it does not relicense the adventure, explorer or other existing code.
+
 # Credit
 
 Thank you to **[Kenney](https://www.kenney.nl/)** for [Micro Roguelike 1.4](assets/kenney_micro-roguelike/License.txt), the CC0 art used in the graphical simulation, adventure and library. See [asset provenance](THIRD_PARTY.md#micro-roguelike-artwork).

@@ -8,7 +8,14 @@ Explain why you recommend a design, what alternatives you considered, and how yo
 
 Follow [the contribution policy](CONTRIBUTING.md). Credit people at the point of use, keep upstream notices, and distinguish human decisions, AI assistance and verified results.
 
-Check [licensing boundaries](LICENSING.md) before adding a component. Preserve existing grants. For new standalone work, resolve provenance and approval before assigning a license. Never infer ownership from a rewrite or an AI-generated patch.
+## Mandatory licensing and provenance review
+
+- **Before creating a file, module, application, service, library or subsystem**, including tests, tools, generated outputs and components inside existing files, read [LICENSING.md](LICENSING.md) and [PROVENANCE.md](PROVENANCE.md). Classify the work as an extension of a named existing component, third-party material, or a new independently licensable component. Document its purpose, exact paths, source history, authors, human decisions, AI assistance, upstream terms, changes and permission evidence. Keep private agreements out of Git.
+- **Never copy a neighboring SPDX header by default.** Preserve existing grants, copyright lines, modification notices, required notices, attribution and third-party exceptions, even across moves and rewrites. Do not infer ownership or commercial rights from Git authorship, prompts, AI output, a rewrite, writing from scratch or having no dependencies. Never retroactively restrict a permissive grant.
+- Treat new HOS-specific software as a candidate for the noncommercial community / separate commercial model, not as already covered. **Obtain Bryan Maynard's explicit, recorded approval before applying PolyForm or extending permissive terms to a new independently licensable component.** Confirm the responsible licensor and rights to grant both sets of permissions. Obtain necessary contributor permissions; a commit, pull request or passing test is not approval.
+- **If classification, permission or provenance is uncertain, stop before introducing, committing or distributing the affected work.** Present the evidence, unresolved questions and proposed boundary to Bryan. Seek rightsholder or legal review where needed. Do not guess, invent a license, or add an inventory exception to make tests pass.
+- Record reviewed paths in [the inventory](LICENSES/inventory.tsv). Update source SPDX identifiers, package/workspace metadata, license texts, component and distribution notices, credits, README, licensing policy, provenance record and release/wiki documentation together as applicable. Never label a mixed package solely MIT OR Apache-2.0. Flag any external documentation still pending.
+- Run `make test_licensing` before committing and again on the release checkout, in addition to the tests below. Add positive and negative diagnostics for any new boundary. Review the inventory diff against the decision record, including moved, deleted, generated and bundled files. Automation checks consistency, not authorship, consent or legal clearance.
 
 ## What we're building
 

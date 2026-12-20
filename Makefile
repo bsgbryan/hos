@@ -101,7 +101,11 @@ test_tools:
 	python3 -B tests/kenney_test.py -v
 	python3 -B tests/library_disk_test.py -v
 
-test_diagnostics:
+.PHONY: test_licensing
+test_licensing:
+	python3 -B tests/licensing.py -v
+
+test_diagnostics: test_licensing
 	python3 tests/bsp_diagnostics.py -v
 
 test_unit: $(host)

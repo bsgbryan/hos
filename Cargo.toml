@@ -4,7 +4,7 @@ members = ["tests", "apps/adventure", "apps/explorer"]
 default-members = ["."]
 
 [workspace.package]
-version = "0.27.0"
+version = "0.28.0"
 edition = "2024"
 
 # The image packages expose only board selection. Their shared kernel source
@@ -42,6 +42,7 @@ simulation = []
 graphics = ["simulation"]
 adventure = ["graphics"]
 explorer = []
+writable = ["explorer"]
 sim_test = ["simulation"]
 bsp_rpi3 = []
 bsp_rpi4 = []

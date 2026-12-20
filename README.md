@@ -33,9 +33,29 @@ Each room shows a real directory. The 6×5 grid fits all 30 HOSFS entries. Focus
 
 By default the [demo generator](tools/library_disk.py) creates a sparse 32 MiB image at `target/explorer/<BSP>/library.img` without replacing existing files. It needs hard-link support. To browse an existing raw HOSFS image instead, run `make explorer LIBRARY=/absolute/path/to/library.img`. Keep your own images outside `target/`, which `make clean` removes. `make explorer_image` builds the kernel without creating a disk.
 
-The [browser](apps/explorer/src/explorer.rs) permits only mounting, querying space, listing, opening read-only and reading. It never formats invalid media. QEMU's SD model rejects read-only drives, so the interactive command also redirects writes to a temporary snapshot. Refresh checks the mounted service's generation before and after listing and keeps the last complete room if it changes. It does not rescan physical media or support hot swapping.
+In `make explorer`, the [browser](apps/explorer/src/explorer.rs) permits only mounting, querying space, listing, opening read-only and reading. It never formats invalid media. QEMU's SD model rejects read-only drives, so the interactive command also redirects writes to a temporary snapshot. Refresh checks the mounted service's generation before and after listing and keeps the last complete room if it changes. It does not rescan physical media or support hot swapping.
 
 The [console](src/runtime/explorer.rs) issues one asynchronous request at a time. The [renderer](apps/explorer/src/library.rs) writes at most 2,304 physical pixels per scheduler turn and none when settled. `make test_explorer` checks complete QEMU screens and compares disposable images byte for byte, including runs **without** the snapshot so accidental writes cannot hide behind it.
+
+## Write files in the workshop
+
+Run `make workshop` or `make workshop BSP=rpi4`. This **writes immediately** to a separate demo volume, `saves/<BSP>/library.img`, created only if absent and retained across `make clean`. It does not use `LIBRARY`, the read-only demo or the adventure disk. Back up this image with QEMU stopped. Never attach it to another writer. `make workshop_image` builds without creating a disk. `make test_workshop` only uses temporary media.
+
+Try `nDesk` then Enter, `ee` to enter, `fNote.txt` then Enter, `eei` to edit, and Ctrl-S to save. The footer shows free bytes. The same room navigation works as in the read-only browser.
+
+| Keys | Action |
+| --- | --- |
+| `n` / `f` | Create an empty directory / file, even in an empty room |
+| `t` | Rename the selection in place |
+| `c` / `m` | Carry a file to copy / a file or directory to move. Navigate, press `v`, then type the destination basename. Esc cancels carrying. |
+| Enter / Esc | Confirm / cancel a name. Use 1–20 ASCII letters, digits, dots, `_` or `-`, excluding `.` and `..`. No overwrite. Backspace or cancel after a rejected character. |
+| `x` then uppercase `Y` | Delete the selected file or empty directory. Any other answer cancels. A seal protects content, not the name or deletion. |
+| `i` in a text preview | Edit at the end. Binary and sealed contents cannot be edited. |
+| Ctrl-A / Ctrl-E, Ctrl-B / Ctrl-F | Start / end of file, previous / next character |
+| Backspace, Enter, Tab | Delete before the cursor, insert LF, insert tab |
+| Ctrl-S / Esc then uppercase `Y` | Save / discard. Other answers resume editing. Failed saves keep the draft in RAM, not across restarts. After an uncertain disk write, follow the prompts to remount and retry explicitly. |
+
+HOSFS v1 stays read-only. A stale generation rejects the change rather than overwriting a different selection. Re-listing after a change clears the clipboard. Directory moves keep descendants together and reject cycles or paths beyond 95 bytes. A copy verifies the original and writes an independent extent before publishing the new entry, preserving any seal. Copies and replacements need a contiguous free run, not just enough total space. The same two-bank recovery and ordered-sector assumptions as [HOSFS](src/fs.rs) apply; no physical power-loss guarantee. The editor reuses the reader's 8 KiB buffer and scans at most that file per key.
 
 ## Play the adventure
 

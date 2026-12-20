@@ -90,7 +90,7 @@ nm: kernel
 host := unit register_io descriptors status controls checkpoint
 boots := test_exceptions test_timers test_scheduler test_memory test_smp test_channels test_io test_block test_fs test_ecs test_sim
 .PHONY: test test_tools test_unit test_diagnostics test_boot $(boots) $(host)
-test: test_tools test_unit test_diagnostics test_boot $(boots) test_entry test_graphics test_adventure test_explorer
+test: test_tools test_unit test_diagnostics test_boot $(boots) test_entry test_graphics test_adventure test_explorer test_workshop
 
 .PHONY: test_entry
 test_entry: test_boot test_exceptions
@@ -142,13 +142,16 @@ graphics_out := target/graphics/$(BSP)
 quest_disk := saves/$(BSP)/quest.img
 .PHONY: adventure_image adventure test_adventure graphics_image graphics test_graphics
 .PHONY: explorer_image explorer test_explorer
-display_images := adventure_image graphics_image explorer_image
+.PHONY: workshop workshop_image test_workshop
+display_images := adventure_image graphics_image explorer_image workshop_image
 $(display_images): mode = $(patsubst %_image,%,$@)
 $(display_images): display_out = target/$(mode)/$(BSP)
 graphics_image: display_args = -p hos --features graphics
 graphics_image: display_bin = kernel
 adventure_image explorer_image: display_args = -p hos-$(mode)
 adventure_image explorer_image: display_bin = hos-$(mode)
+workshop_image: display_args = -p hos-explorer --features writable
+workshop_image: display_bin = hos-explorer
 $(display_images):
 	python3 tools/kenney.py --check
 	$(build) --target-dir $(display_out) $(display_args)
@@ -179,6 +182,18 @@ endif
 comma := ,
 explorer: explorer_image
 	$(QEMU_BINARY) -M $(machine) -serial stdio -kernel $(explorer_out)/kernel8.img -drive "if=sd,format=raw,snapshot=on,file=$(subst $(comma),$(comma)$(comma),$(LIBRARY))"
+
+workshop_disk := saves/$(BSP)/library.img
+$(workshop_disk):
+	@mkdir -p saves/$(BSP)
+	python3 tools/library_disk.py $@
+
+# Never redirect writable sessions to LIBRARY (which may be a user's original).
+workshop: workshop_image $(workshop_disk)
+	$(QEMU_BINARY) -M $(machine) -serial stdio -kernel target/workshop/$(BSP)/kernel8.img -drive if=sd,format=raw,file=$(workshop_disk)
+
+test_workshop: workshop_image
+	python3 -B tests/explorer_boot.py $(QEMU_BINARY) $(machine) target/workshop/$(BSP)/kernel8.img writable
 
 test_explorer: explorer_image
 	python3 -B tests/explorer_boot.py $(QEMU_BINARY) $(machine) $(explorer_out)/kernel8.img

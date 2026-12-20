@@ -1,5 +1,6 @@
 /target
 /saves/*/quest.img
+/saves/*/library.img
 
 kernel8.img
 demo_payload_rpi3.img

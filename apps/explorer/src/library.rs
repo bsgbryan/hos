@@ -4,7 +4,7 @@
 //! Player: Kenney, Micro Roguelike 1.4 (CC0), https://kenney.nl/assets/micro-roguelike
 //! Keep the renderer in static storage: the canvas alone is 208 KiB.
 
-use crate::explorer::{Mode, View};
+use crate::explorer::{Mode, Prompt, View};
 use crate::fs::{Info, Kind};
 use crate::raster::Canvas;
 
@@ -240,6 +240,43 @@ fn details(c: &mut Canvas, v: &View) {
 fn footer(c: &mut Canvas, v: &View) {
   let menu = v.mode == Mode::Menu;
   c.rect(0, 184, 256, 24, NIGHT);
+  if let Some(free) = v.free {
+    let controls: &[u8] = match v.prompt {
+      Prompt::Name(action) => {
+        let label: &[u8] = match action {
+          crate::fs::Change::Create(Kind::Directory) => b"New door:",
+          crate::fs::Change::Create(_) => b"New file:",
+          crate::fs::Change::Copy(_) => b"Copy as:",
+          _ => b"Move as:",
+        };
+        text(c, 8, 187, label, GOLD);
+        let n = v.name.iter().position(|&b| b == 0).unwrap_or(20);
+        text(c, 72, 187, &v.name[..n], WHITE);
+        c.rect(72 + 6 * n as i32, 195, 5, 1, JADE);
+        b"Enter Confirm    Esc Cancel"
+      }
+      Prompt::Delete => b"Delete selected? Y Yes / other Cancel",
+      Prompt::Discard => b"Discard draft? Y Yes / other Resume",
+      Prompt::Edit => b"Ctrl-S Save  Ctrl-B/F Move  Esc Exit",
+      Prompt::None if menu => b"E Open  T Rename  C Copy  M Move  X Del",
+      Prompt::None if v.mode == Mode::Reader => b"A/D Page  I Edit text  B Close",
+      Prompt::None if v.carrying => b"E Menu  B Parent  V Paste  Esc Cancel",
+      Prompt::None => b"WASD Move E Menu B Back N Door F File",
+    };
+    if !matches!(v.prompt, Prompt::Name(_)) {
+      if let Some(msg) = v.notice { text(c, 8, 187, msg.as_bytes(), ROSE); }
+      else if v.busy { text(c, 8, 187, b"Working...", GOLD); }
+      else {
+        text(c, 8, 187, b"WORKSHOP", JADE);
+        let end = number(c, 86, 187, free, GOLD);
+        text(c, end, 187, b" bytes free", PAPER);
+      }
+    }
+    text(c, 8, 198, if matches!(v.prompt, Prompt::Name(_)) && let Some(msg) = v.notice {
+      msg.as_bytes()
+    } else { controls }, WHITE);
+    return;
+  }
   if menu {
     c.rect(4, 184, 248, 23, GOLD);
     c.rect(5, 185, 246, 21, PANEL);
@@ -269,7 +306,8 @@ fn reader_header(c: &mut Canvas, v: &View) {
   if let Some(info) = selected(v) { text(c, 8, 2, info.name().as_bytes(), WHITE); }
   text(c, 8, 13, b"Page", GOLD);
   number(c, 38, 13, v.page.number, PAPER);
-  text(c, 188, 13, b"READ ONLY", JADE);
+  if v.prompt.editing() { text(c, 188, 13, b"EDITING", GOLD); }
+  else { text(c, 188, 13, b"READ ONLY", JADE); }
   c.rect(0, 23, 256, 1, BRASS);
 }
 
@@ -311,14 +349,18 @@ impl Renderer {
     let old = &self.current;
     let new = &self.latest;
     let reader = new.mode == Mode::Reader;
+    if old.prompt != new.prompt || old.name != new.name || old.free != new.free || old.carrying != new.carrying {
+      self.dirty[184..].fill(u32::MAX);
+    }
     if !self.initialized || reader != (old.mode == Mode::Reader) {
       self.dirty.fill(u32::MAX);
     } else if reader {
-      if old.page.number != new.page.number || selected(old) != selected(new) {
+      if old.page.number != new.page.number || selected(old) != selected(new) || old.prompt != new.prompt {
         self.dirty[..24].fill(u32::MAX);
       }
       for i in 0..16 {
-        if old.page.lines[i] != new.page.lines[i] {
+        let cursor = |v: &View| v.prompt.editing() && v.cursor / 40 == i;
+        if old.page.lines[i] != new.page.lines[i] || cursor(old) || cursor(new) {
           let y = 24 + i * 10;
           self.dirty[y..y + 10].fill(u32::MAX);
         }
@@ -368,6 +410,9 @@ impl Renderer {
           c.rect(0, y, 256, 10, PAPER);
           for x in [3, 252] { c.rect(x, y, 1, 10, BRASS); }
           text(c, 8, y + 1, &v.page.lines[phase - 1], NIGHT);
+          if v.prompt.editing() && v.cursor / 40 == phase - 1 {
+            c.rect(8 + (v.cursor % 40) as i32 * 6, y + 9, 5, 1, NIGHT);
+          }
         }
         _ => footer(c, v),
       }
@@ -637,6 +682,28 @@ mod tests {
       assert!(!r.submit(&v));
       assert!(!r.step(|_, _, _| panic!()));
     }
+  }
+
+  #[test]
+  fn workshop_name_capacity_and_cursor_updates_are_bounded() {
+    let mut r = Renderer::new();
+    let mut v = room();
+    v.free = Some(63_488);
+    render(&mut r, &v);
+    check_text(&r.canvas, 86, 187, b"63488", GOLD);
+    v.prompt = Prompt::Name(crate::fs::Change::Create(Kind::File));
+    v.name = *b"01234567890123456789";
+    assert_eq!(render(&mut r, &v).1, 24 * 2304);
+    check_text(&r.canvas, 72, 187, &v.name, WHITE);
+    v.mode = Mode::Reader;
+    v.prompt = Prompt::Edit;
+    render(&mut r, &v);
+    assert_eq!(r.canvas.get(8, 33), NIGHT);
+    v.cursor = 639;
+    assert_eq!(render(&mut r, &v).1, 20 * 2304);
+    assert_eq!(r.canvas.get(8, 33), PAPER);
+    assert_eq!(r.canvas.get(242, 183), NIGHT);
+    assert!(!r.step(|_, _, _| panic!()));
   }
 
   #[test]

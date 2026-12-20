@@ -179,10 +179,12 @@ class BoardSelection(unittest.TestCase):
                 self.assertEqual({kind for target in pkg['targets'] for kind in target['kind']}, kinds)
 
     def test_application_images(self):
-        for app, board in itertools.product(('adventure', 'explorer'), ('bsp_rpi3', 'bsp_rpi4')):
-            name = 'hos-' + app
+        for app, board in itertools.product(('adventure', 'explorer', 'writable'), ('bsp_rpi3', 'bsp_rpi4')):
+            name = 'hos-explorer' if app == 'writable' else 'hos-' + app
             command = ['cargo', 'check', '--locked', '-p', name, '--bin', name, '--message-format=json',
                        '--target', 'aarch64-unknown-none-softfloat', '--features', board]
+            if app == 'writable':
+                command.extend(['--features', 'writable'])
             with self.subTest(app=app, board=board):
                 result = subprocess.run(command, cwd=Path(__file__).resolve().parents[1], capture_output=True,
                                         text=True, timeout=60, check=True)
@@ -191,6 +193,8 @@ class BoardSelection(unittest.TestCase):
                 binaries = [e for e in events if e['reason'] == 'compiler-artifact' and e['target']['kind'] == ['bin']]
                 self.assertEqual([e['target']['name'] for e in binaries], [name])
                 expected = {'default', app, board}
+                if app == 'writable':
+                    expected.add('explorer')
                 if app == 'adventure':
                     expected.update(('simulation', 'graphics'))
                 self.assertEqual(set(binaries[0]['features']), expected)

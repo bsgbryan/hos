@@ -19,6 +19,10 @@
 //! WriteAt preserves the rest of the file and zero-fills holes. Partial I/O
 //! verifies the entire old extent, trading extra reads for a single checksum.
 //! File::bytes still addresses the first sector; File::contents spans staging.
+//! `Change` checks the listing generation at dispatch. Move updates a single
+//! parent/name after validating the subtree. Copy verifies and allocates a
+//! separate extent before publishing; neither operation replaces a destination.
+//! The source slot is local to this mount, not a persistent file identifier.
 //!
 //! # Layout and recovery
 //!
@@ -72,6 +76,8 @@ pub enum Error {
   Legacy,
   /// Refuse to wrap the generation counter.
   Generation,
+  /// A caller's directory snapshot no longer describes this volume.
+  Changed,
   /// Volume or entry already leased.
   Busy,
   /// No current volume.
@@ -160,6 +166,9 @@ pub enum Kind {
 /// Directory or lookup result. The root has an empty name.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub struct Info {
+  /// One-based slot for generation-checked moves and copies on this mount.
+  /// Zero denotes root and cannot be moved or copied.
+  pub slot: u8,
   name: [u8; 20],
   /// Entry type.
   pub kind: Kind,
@@ -171,7 +180,7 @@ impl Info {
   #[cfg(test)]
   pub(crate) fn fixture(name: &str, kind: Kind, size: usize) -> Self {
     assert!(valid(name.as_bytes()));
-    let mut info = Self { name: [0; 20], kind, size };
+    let mut info = Self { slot: 1, name: [0; 20], kind, size };
     info.name[..name.len()].copy_from_slice(name.as_bytes());
     info
   }
@@ -212,6 +221,8 @@ trait Volume: Namespace + Copy {
   fn space(&self) -> Space;
   fn generation(&self) -> Option<u64>;
   fn create(&mut self, path: &Path, kind: Kind) -> Result<(), Error>;
+  fn relocate(&mut self, id: u8, dest: &Path, leases: u32) -> Result<(), Error>;
+  fn source(&self, id: u8, leases: u32) -> Result<Info, Error>;
   fn remove(&mut self, path: &Path, leases: u32) -> Result<(), Error>;
   fn seal(&mut self, path: &Path, leases: u32) -> Result<(), Error>;
   fn file(&self, path: &Path, write: bool) -> Result<u8, Error>;

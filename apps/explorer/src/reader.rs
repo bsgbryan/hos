@@ -65,6 +65,59 @@ impl Reader {
     Ok(self.render())
   }
 
+  pub fn bytes(&self) -> &[u8] { &self.data[..self.len] }
+
+  // While editing, end is the insertion point rather than a page boundary.
+  // The browser closes the reader on save/discard, so old page offsets are
+  // never consulted after an edit. Treat existing CRLF pairs as one key.
+  pub fn edit(&mut self, key: char) -> Result<(Page, usize), &'static str> {
+    if self.binary { return Err("Binary preview only"); }
+    let previous = self.end.saturating_sub(if self.data[..self.end].ends_with(b"\r\n") { 2 } else { 1 });
+    match key {
+      '\x01' => self.end = 0,
+      '\x05' => self.end = self.len,
+      '\x02' => self.end = previous,
+      '\x06' if self.end < self.len => self.end += if self.data[self.end] == b'\r' { 2 } else { 1 },
+      '\x08' | '\x7f' => {
+        self.data.copy_within(self.end..self.len, previous);
+        self.len -= self.end - previous;
+        self.end = previous;
+      }
+      ' '..='~' | '\t' | '\r' | '\n' => {
+        if self.len == LIMIT { return Err("File full (8192 bytes)"); }
+        self.data.copy_within(self.end..self.len, self.end + 1);
+        self.data[self.end] = if key == '\r' { b'\n' } else { key as u8 };
+        self.end += 1;
+        self.len += 1;
+      }
+      _ => {}
+    }
+    // Find the page containing the cursor in one bounded pass (<= 8 KiB).
+    let mut page = Page { number: 1, ..Page::EMPTY };
+    let mut row = 0;
+    let mut col = 0;
+    let mut cursor = None;
+    for (i, &byte) in self.bytes().iter().enumerate() {
+      if i == self.end { cursor = Some(row * WIDTH + col); }
+      match byte {
+        b'\r' => continue,
+        b'\n' => col = WIDTH,
+        b'\t' => col += 4 - col % 4,
+        _ => { page.lines[row][col] = byte; col += 1; }
+      }
+      if col == WIDTH {
+        col = 0;
+        row += 1;
+        if row == ROWS {
+          if let Some(at) = cursor { return Ok((page, at)); }
+          page = Page { number: page.number + 1, ..Page::EMPTY };
+          row = 0;
+        }
+      }
+    }
+    Ok((page, cursor.unwrap_or(row * WIDTH + col)))
+  }
+
   /// Stay on the last page at EOF.
   pub fn next(&mut self) -> Page {
     if self.end < self.len {
@@ -318,6 +371,43 @@ mod tests {
       p = if step < 64 { r.next() } else { r.previous() };
     }
     assert_eq!(p.number, 1);
+  }
+
+  #[test]
+  fn edit_insertion_navigation_and_crlf_are_byte_preserving() {
+    let mut r = Reader::new();
+    r.open(b"a\r\nb").unwrap();
+    assert_eq!(r.edit('\x01').unwrap().1, 0);
+    assert_eq!(r.edit('\x06').unwrap().1, 1);
+    assert_eq!(r.edit('\x06').unwrap().1, 40);
+    r.edit('\x7f').unwrap();
+    assert_eq!(r.bytes(), b"ab");
+    r.edit('\r').unwrap();
+    r.edit('\t').unwrap();
+    let (p, cursor) = r.edit('Z').unwrap();
+    assert_eq!(&p.lines[1][..6], b"    Zb");
+    assert_eq!(cursor, 45);
+    r.edit('\x02').unwrap();
+    r.edit('X').unwrap();
+    assert_eq!(r.bytes(), b"a\n\tXZb");
+    r.open(&[255]).unwrap();
+    assert!(r.edit('X').is_err());
+    assert_eq!(r.bytes(), &[255]);
+  }
+
+  #[test]
+  fn stress_full_editor_recovers_without_allocation_or_truncation() {
+    let mut r = Reader::new();
+    r.open(&[b'X'; LIMIT]).unwrap();
+    let start = std::time::Instant::now();
+    for _ in 0..1000 {
+      assert_eq!(r.edit('\x05').unwrap().0.number, 13);
+      assert_eq!(r.edit('!'), Err("File full (8192 bytes)"));
+      r.edit('\x08').unwrap();
+      assert_eq!(r.edit('X').unwrap().1, LIMIT % 640);
+    }
+    assert_eq!(r.bytes(), &[b'X'; LIMIT]);
+    assert!(start.elapsed().as_secs() < 3);
   }
 
   #[test]

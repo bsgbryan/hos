@@ -35,14 +35,68 @@ FRAMES = {
 }
 
 
-def main(qemu, machine, kernel):
+WORKSHOP = {
+    'corrupt copy': '76504513ba6abde23eb662b2e9442f70b1faeb1d5b768dfd6fdc45ec50f71f40',
+    'carrying': 'f4f554e85f5edfb1593bea41cc639302df7bca136fec39ad72bde19a5483c435',
+    'root': '9fde4eec57192eb567fb777d1f659615c25fb98a9a2e5f0954f1c98af9e476a0',
+    'desk': 'fd9d7d7f4c0217c944267c45cf90f23383d630e1e4ae337a7f22e432577de9d9',
+    'file': '71970533ba00e3b8d1c657127a861386194419b2333dd9fc5e7f2ca3dbd15add',
+    'draft': 'bea9fe0fff2bda0a13c5b355fd756e8ab5cf9a15b654bdb646957dfc83881317',
+    'saved': '481cd81633debdfda69012bcb14c65e03724cb2eeb8e04ed167414a3f75699c1',
+    'rename': '23b1d220d20297dc1b4b2d44d908c7bd2b92371f3f07331838dae8d1b1e4e09d',
+    'copy': '017bc6c39023063b4f78c5e255b789ff85ac47317bfd5623149b1ef6deee67da',
+    'move': '1e16b64f69010b9e036c82a73279f8cfa04fac1b39d776f880ad8b9a3bca6aa4',
+    'delete': '20fc69a21beaae17568806089858ce2a9e9b39d594f5d7235828fceefbd5d60e',
+    'log': '27201eb8ea7587682b8b8c19a808fd368a088dd7056675624e2d6b81ce5b7e6b',
+}
+
+
+def check_workshop(disk, original, visit):
+    visit([(b'', 'root'), (b'nDesk\r', 'desk'), (b'eefDraft\n', 'file'), (b'eeiHello', 'draft'),
+           (b'\x13', 'saved'), (b'tLog\n', 'rename'), (b'cbvCopy\n', 'copy'),
+           (b'maeevMoved\n', 'move'), (b'x', 'delete'), (b'n', 'move')], writes=True)
+    raw = disk.read_bytes()
+    # Generation 7 is in the odd bank. Check both copies independently of
+    # how the guest displays them; the move must not alias the original.
+    bank = raw[1024:2048]
+    if int.from_bytes(bank[16:24], 'little') != 7 or raw[65536:] != original[65536:]:
+        raise RuntimeError('wrong commit count or out-of-volume write')
+    extents = set()
+    for slot, name in [(14, b'Log'), (15, b'Moved')]:
+        start = 64 + 32 * (slot - 1)
+        record = bank[start:start + 32]
+        offset = record[2] * 512
+        if (record[:2] != b'\x02\x0d' or record[12:].rstrip(b'\0') != name or record[4:6] != b'\x05\0'
+                or raw[offset:offset + 512] != b'Hello'.ljust(512, b'\0') or offset in extents):
+            raise RuntimeError(f'bad copy or moved extent: {name!r}')
+        extents.add(offset)
+    visit([(b'sdeed', 'move'), (b'x', 'delete'), (b'Y', 'rename'), (b'ee', 'log')], writes=True)
+    if int.from_bytes(disk.read_bytes()[16:24], 'little') != 8:
+        raise RuntimeError('delete not committed exactly once')
+    visit([(b'sdeeee', 'log'), (b'i!\x1bYee', 'log')])
+    # Damage a source extent. A failed copy must not leave an empty entry.
+    corrupt = bytearray(original)
+    corrupt[2048] ^= 1
+    disk.write_bytes(corrupt)
+    visit([(b'', 'root'), (b'dcvBad\n', 'corrupt copy'), (b'ar', 'carrying'), (b'\x1b', 'root')])
+    # Duplicate destination, sealed editor, binary editor and invalid names.
+    disk.write_bytes(original)
+    visit([(b'', 'root'), (b'fWelcome.txt\nr', 'root'), (b'ddeeibaar', 'root'),
+           (b'dddeeibaaar', 'root'), (b'fBad/Name\n\x1br', 'root')])
+    disk.write_bytes(bytes(2048) + original[2048:])
+    visit([(b'', 'bad volume'), (b'fX\nnFoo\nxYr', 'bad volume')])
+
+
+def main(qemu, machine, kernel, mode='readonly'):
     with tempfile.TemporaryDirectory() as temp:
         disk = Path(temp) / 'library.img'
         tool = Path(__file__).resolve().parents[1] / 'tools/library_disk.py'
         subprocess.run([sys.executable, '-B', tool, disk], timeout=5, check=True)
         original = disk.read_bytes()
 
-        def visit(route, snapshot=False):
+        frames = {**WORKSHOP, 'bad volume': FRAMES['bad volume']} if mode == 'writable' else FRAMES
+
+        def visit(route, snapshot=False, *, writes=False):
             # Most boots use a writable disposable drive so an unintended guest
             # write cannot be hidden by the interactive target's overlay.
             before = disk.read_bytes()
@@ -50,19 +104,24 @@ def main(qemu, machine, kernel):
                 for keys, name in route:
                     if keys:
                         send(keys)
-                        expect(keys)
+                        expect(keys.replace(b'\r', b'\n'))
                     deadline = time.monotonic() + 5
                     while True:
                         actual = hashlib.sha256(screen()).hexdigest()
-                        if actual == FRAMES[name]:
+                        if actual == frames[name]:
                             break
                         if time.monotonic() >= deadline:
                             raise RuntimeError(f'{machine}: wrong {name} frame after {keys!r}: {actual}')
                         time.sleep(0.02)
-            if disk.read_bytes() != before:
+            if not writes and disk.read_bytes() != before:
                 raise RuntimeError('explorer changed its source image')
 
-        visit([(b'', 'root'), (b'e', 'menu'), (b'b', 'root'), (b'ee', 'guides'),
+        if mode == 'writable':
+            check_workshop(disk, original, visit)
+            print(f'{machine}: workshop edits, transfers, cancellation, cold boots and corrupt media passed')
+            return
+
+        visit([(b'', 'root'), (b'nxtYcfmv', 'root'), (b'e', 'menu'), (b'b', 'root'), (b'ee', 'guides'),
                (b'ee', 'page1'), (b'd', 'page2'), (b's', 'page3'), (b'a', 'page2'),
                (b'w', 'page1'), (b'b', 'guides'), (b'dee', 'notes'), (b'ee', 'moth'),
                (b'bbb', 'root'), (b'dee', 'welcome'), (b'bdee', 'sealed'), (b'bdee', 'binary'),

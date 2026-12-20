@@ -176,7 +176,11 @@ pub fn run(uart: &'static dyn All) -> ! {
     #[cfg(all(feature = "simulation", not(feature = "adventure")))]
     crate::info!("Simulation: g play, p pause, r reset, wasd move, ? status");
     #[cfg(feature = "explorer")]
-    crate::info!("Explorer: read only, wasd move, e inspect/open, b back, r refresh");
+    if cfg!(feature = "writable") {
+      crate::info!("Workshop: persistent HOSFS v2, n door, f file, e menu, i edit, Ctrl-S save");
+    } else {
+      crate::info!("Explorer: read only, wasd move, e inspect/open, b back, r refresh");
+    }
     #[cfg(any(feature = "graphics", feature = "explorer"))]
     wake_console();
     crate::info!("HOS ready: UART echo");

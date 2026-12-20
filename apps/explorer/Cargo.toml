@@ -13,6 +13,7 @@ workspace = true
 [features]
 default = ["explorer"]
 explorer = []
+writable = ["explorer"]
 bsp_rpi3 = []
 bsp_rpi4 = []
 

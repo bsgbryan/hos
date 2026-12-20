@@ -35,6 +35,22 @@ impl Drop for File {
   fn drop(&mut self) { LEASES.fetch_and(!(1 << self.id), AcqRel); }
 }
 
+/// A single mutation against a previously enumerated directory generation.
+/// Source slots are mount-local and must never be reused after remounting.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum Change {
+  /// Create a new empty entry without replacing anything.
+  Create(Kind),
+  /// Remove a file or empty directory.
+  Delete,
+  /// Move or rename this slot to the destination path.
+  Move(u8),
+  /// Copy a verified file to a fresh extent, preserving its seal.
+  Copy(u8),
+  /// Acquire an exclusive writable lease for an edited snapshot.
+  Edit,
+}
+
 /// Owned, asynchronous operations on the single mounted volume.
 pub enum Op {
   /// Destructively replace the directory on an unmounted device. Does not erase data sectors.
@@ -47,6 +63,8 @@ pub enum Op {
   Create(Path, Kind),
   /// Unlink a closed file or empty directory. Read-only protects contents, not the name.
   Remove(Path),
+  /// Check generation and execute without intervening service operations.
+  Change(u64, Path, Change),
   /// Permanently disable writes to a closed file.
   Seal(Path),
   /// Query metadata.
@@ -133,6 +151,7 @@ enum Stage {
   Mount,
   Read { offset: usize, count: usize },
   Patch { offset: usize, count: usize },
+  Copy(u8),
   Check(u8),
   Data,
   Publish,
@@ -151,7 +170,7 @@ struct Flight<V> {
 impl<V: Volume> Flight<V> {
   fn new(target: Target, stage: Stage, next: V, start: u64, buffer: Buffer) -> Self {
     let op = match stage {
-      Stage::Mount | Stage::Read { .. } | Stage::Patch { .. } | Stage::Check(_) => block::Op::Read,
+      Stage::Mount | Stage::Read { .. } | Stage::Patch { .. } | Stage::Check(_) | Stage::Copy(_) => block::Op::Read,
       Stage::Data | Stage::Publish => block::Op::Write,
     };
     let request = block::Request { target, op, start, buffer, tag: 0, complete: reply };
@@ -217,11 +236,12 @@ impl<V: Volume> Service<V> {
       return Ok(None);
     }
     let (target, table) = self.mounted.as_ref().ok_or(Error::Unmounted)?;
-    if matches!(op, Op::Create(..) | Op::Seal(_) | Op::Remove(_) | Op::Open(_, true) |
+    if matches!(op, Op::Change(..) | Op::Create(..) | Op::Seal(_) | Op::Remove(_) | Op::Open(_, true) |
       Op::Write(..) | Op::WriteAt(..) | Op::Append(..)) {
       match table.generation() {
         None => return Err(Error::Legacy),
         Some(u64::MAX) => return Err(Error::Generation),
+        Some(g) if matches!(op, Op::Change(expected, ..) if *expected != g) => return Err(Error::Changed),
         _ => {}
       }
     }
@@ -244,10 +264,28 @@ impl<V: Volume> Service<V> {
       Op::Create(p, kind) => next.create(p, *kind)?,
       Op::Seal(p) => next.seal(p, leases)?,
       Op::Remove(p) => next.remove(p, leases)?,
-      Op::Open(p, writable) => {
-        let id = table.file(p, *writable)?;
+      Op::Change(_, p, Change::Create(kind)) => next.create(p, *kind)?,
+      Op::Change(_, p, Change::Delete) => next.remove(p, leases)?,
+      Op::Change(_, p, Change::Move(id)) => next.relocate(*id, p, leases)?,
+      Op::Change(_, p, Change::Copy(id)) => {
+        let source = table.source(*id, leases)?;
+        if source.kind == Kind::Directory { return Err(Error::IsDirectory); }
+        next.create(p, Kind::File)?;
+        if source.size != 0 {
+          self.flight = Some(Flight::read(*target, next, *id, Stage::Copy(*id))?);
+          return Ok(None);
+        }
+        if source.kind == Kind::ReadOnly { next.seal(p, leases)?; }
+      }
+      Op::Open(..) | Op::Change(_, _, Change::Edit) => {
+        let (p, writable) = match op {
+          Op::Open(path, write) => (path, *write),
+          Op::Change(_, path, _) => (path, true),
+          _ => unreachable!(),
+        };
+        let id = table.file(p, writable)?;
         if leases & (1 << id) != 0 { return Err(Error::Busy); }
-        let file = File { id, writable: *writable, buffer: buffer(MAX_FILE / 512)? };
+        let file = File { id, writable, buffer: buffer(MAX_FILE / 512)? };
         LEASES.fetch_or(1 << id, AcqRel);
         return Ok(Some(Value::Opened(file)));
       }
@@ -296,6 +334,16 @@ impl<V: Volume> Service<V> {
     let data = buffer.sectors().as_flattened();
     match stage {
       Stage::Mount => self.mounted = Some((target, V::mount(data, limit(target))?)),
+      Stage::Copy(id) => {
+        let Op::Change(_, dest, Change::Copy(_)) = op else { unreachable!() };
+        next.verify(id, data)?;
+        let source = next.source(id, 0)?;
+        let mut next = next;
+        let lba = next.replace(next.file(dest, true)?, source.size, data)?;
+        if source.kind == Kind::ReadOnly { next.seal(dest, 0)?; }
+        self.flight = Some(Flight::new(target, Stage::Data, next, lba.into(), buffer));
+        return Ok(None);
+      }
       Stage::Check(id) => {
         next.verify(id, data)?;
         if let Some(other) = next.next_file(id) {

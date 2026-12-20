@@ -72,6 +72,36 @@ fn namespace_errors_listing_and_slot_reuse() {
 }
 
 #[test]
+fn relocation_preserves_slot_and_descendants_and_rejects_invalid_trees() {
+  let mut table = Native::empty(128);
+  for dir in ["/a", "/a/b", "/d"] { table.create(&path(dir), Kind::Directory).unwrap(); }
+  table.create(&path("/a/b/f"), Kind::File).unwrap();
+  assert_eq!(table.list(&Path::ROOT, 1).unwrap().unwrap().slot, 3);
+  assert_eq!(table.relocate(0, &path("/z"), 0), Err(Error::Denied));
+  assert_eq!(table.relocate(1, &path("/d"), 0), Err(Error::Exists));
+  assert_eq!(table.relocate(1, &path("/a/b/loop"), 0), Err(Error::Path));
+  assert_eq!(table.relocate(1, &path("/x"), 1 << 4), Err(Error::Busy));
+  assert_eq!(table.relocate(1, &path("/a/b/f/x"), 0), Err(Error::NotDirectory));
+  assert_eq!(table.relocate(255, &path("/x"), 0), Err(Error::Corrupt));
+  let mut deep = Path::ROOT;
+  for _ in 0..4 {
+    deep = deep.child("01234567890123456789").unwrap();
+    table.create(&deep, Kind::Directory).unwrap();
+  }
+  assert_eq!(table.relocate(1, &deep.child("12345678").unwrap(), 0), Err(Error::Path));
+  assert_eq!(table.stat(&path("/a/b/f")).unwrap().slot, 4);
+  let before = table.space();
+  let start = std::time::Instant::now();
+  for i in 0..10_000 {
+    let parent = if i % 2 == 0 { "/d/A" } else { "/a" };
+    table.relocate(1, &path(parent), 0).unwrap();
+    assert_eq!(table.stat(&path(&format!("{parent}/b/f"))).unwrap().slot, 4);
+  }
+  assert_eq!(table.space(), before);
+  assert!(start.elapsed().as_secs() < 3);
+}
+
+#[test]
 fn full_directory_stress_and_reclamation() {
   let mut fs = Native::empty(128);
   let mut data = [0; 1536];
@@ -417,9 +447,64 @@ fn dispatcher_performance_backpressure_permissions_and_failure_recovery() {
   while let Some(op) = next { next = browser.complete(run(op, 0, 0)); }
   assert_eq!((browser.view().len, browser.view().selected), (1, 0));
   assert_eq!(browser.view().entries[1], None);
+  let Value::Space(stats) = run(Op::Space, 0, 0).result.unwrap() else { panic!() };
+  let g = stats.generation.unwrap();
+  let copy = || Op::Change(g, second, Change::Copy(1));
+  assert!(!permitted(&copy()));
+  assert!(matches!(run(Op::Change(g - 1, p, Change::Delete), 0, 0).result, Err(Error::Changed)));
+  let lease = run(Op::Open(p, false), 0, 0);
+  assert!(matches!(run(copy(), 0, 0).result, Err(Error::Busy)));
+  drop(lease);
+  for failure in 1..=3 {
+    let report = run(copy(), failure, failure);
+    assert!(matches!(report.result, Err(Error::Device(block::Error::Timeout))));
+    if failure == 3 { run(Op::Mount(Sd), 1, 0).result.unwrap(); }
+    assert!(matches!(run(Op::Stat(second), 0, 0).result, Err(Error::Missing)));
+    run(Op::Check, 1, 0).result.unwrap();
+  }
+  let copied = run(copy(), 3, 0);
+  assert_eq!((copied.io.reads, copied.io.writes), (16, 18));
+  copied.result.unwrap();
+  let Value::Space(after) = run(Op::Space, 0, 0).result.unwrap() else { panic!() };
+  assert_eq!((after.free, after.generation), (stats.free - 16, Some(g + 1)));
+  assert!(matches!(run(copy(), 0, 0).result, Err(Error::Changed)));
+  run(Op::Change(g + 1, second, Change::Delete), 1, 0).result.unwrap();
   run(Op::Seal(p), 1, 0).result.unwrap();
+  run(Op::Change(g + 3, second, Change::Copy(1)), 3, 0).result.unwrap();
+  assert!(matches!(run(Op::Open(second, true), 0, 0).result, Err(Error::Denied)));
+  run(Op::Remove(second), 1, 0).result.unwrap();
   assert!(matches!(run(Op::List(path("/"), 0), 0, 0).result, Ok(Value::Entry(Some(_)))));
   run(Op::Remove(p), 1, 0).result.unwrap();
+  // Run an actual draft through the service. A rejected publication releases
+  // the file before remount; retry must be explicit and generation-checked.
+  run(Op::Create(p, Kind::File), 1, 0).result.unwrap();
+  browser.enable_writes();
+  for key in "reeiDraft".chars() {
+    let mut next = browser.key(key);
+    while let Some(op) = next {
+      assert!(browser.allows(&op));
+      next = browser.complete(run(op, 0, 0));
+    }
+  }
+  let save = browser.key('\x13').unwrap();
+  let write = browser.complete(run(save, 0, 0)).unwrap();
+  assert!(browser.allows(&write));
+  assert!(browser.complete(run(write, 2, 2)).is_none());
+  assert_eq!(&browser.view().page.lines[0][..5], b"Draft");
+  let retry = browser.key('\x13').unwrap();
+  assert!(browser.complete(run(retry, 0, 0)).is_none());
+  let mount = browser.key('\x13').unwrap();
+  assert!(browser.complete(run(mount, 1, 0)).is_none());
+  assert_eq!(browser.view().notice, Some("Remounted - Ctrl-S retry"));
+  let retry = browser.key('\x13').unwrap();
+  let write = browser.complete(run(retry, 0, 0)).unwrap();
+  let mut next = browser.complete(run(write, 2, 0));
+  while let Some(op) = next { next = browser.complete(run(op, 0, 0)); }
+  assert_eq!(browser.view().entries[0].unwrap().size, 5);
+  let Value::Opened(file) = run(Op::Open(p, false), 0, 0).result.unwrap() else { panic!() };
+  let Op::Read(mut file) = run(Op::Read(file), 1, 0).op else { panic!() };
+  assert_eq!(&file.contents()[..5], b"Draft");
+  drop(file);
   run(Op::Unmount, 0, 0).result.unwrap();
   run(Op::Format(Ram), 1, 0).result.unwrap();
   let Value::Space(stats) = run(Op::Space, 0, 0).result.unwrap() else { panic!() };

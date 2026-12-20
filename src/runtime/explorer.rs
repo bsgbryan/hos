@@ -5,7 +5,7 @@
 
 use super::{echo::Echo, scheduler::Step};
 use crate::{channel::Mpsc, console::interface::All, ecs::Store,
-  explorer::{Browser, Command, Object, permitted}, fs::{self, Op, Report}, synchronization::interface::Mutex};
+  explorer::{Browser, Command, Object}, fs::{self, Op, Report}, synchronization::interface::Mutex};
 
 static REPLIES: Mpsc<Report, 1> = Mpsc::new();
 
@@ -16,7 +16,7 @@ fn received(report: Report) {
 }
 
 fn submit(browser: &mut Browser<'_>, op: Op) {
-  if !permitted(&op) {
+  if !browser.allows(&op) {
     browser.fail("Read only");
   } else if fs::submit(op, received).is_err() {
     browser.fail("Storage queue full");
@@ -25,6 +25,7 @@ fn submit(browser: &mut Browser<'_>, op: Op) {
 
 pub(super) fn task<'a>(uart: &'static dyn All, store: &'a mut Store<Object>) -> impl FnMut() -> Step + 'a {
   let mut browser = Browser::new(store).expect("explorer schema");
+  if cfg!(feature = "writable") { browser.enable_writes(); }
   let mut replies = REPLIES.receiver().unwrap();
   let mut echo = Echo::default();
   let mut first = true;
@@ -43,10 +44,8 @@ pub(super) fn task<'a>(uart: &'static dyn All, store: &'a mut Store<Object>) -> 
       // The completion callback wakes us even if no more keys arrive.
       if browser.view().busy { return None; }
       let key = uart.try_read_char()?;
-      if let Some(command) = Command::key(key) {
-        if let Some(op) = browser.input(command) { submit(&mut browser, op); }
-        changed = true;
-      }
+      if let Some(op) = browser.key(key) { submit(&mut browser, op); }
+      changed = true;
       Some(key)
     }, crate::io::echo);
     if changed && super::SCREEN.lock(|screen| screen.submit(browser.view())) {

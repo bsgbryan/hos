@@ -12,7 +12,7 @@ use super::{Error, Info, Kind, MAX_FILE, Namespace, Path, Space, Volume, valid};
 const MAGIC: &[u8; 8] = b"HOSFS\x02\0\0";
 const LEGACY: &[u8; 8] = b"HOSFS\x01\0\0";
 const SLOTS: usize = 30;
-const ROOT: Info = Info { name: [0; 20], kind: Kind::Directory, size: 0 };
+const ROOT: Info = Info { slot: 0, name: [0; 20], kind: Kind::Directory, size: 0 };
 
 // FNV-1a detects accidental corruption, not hostile modification.
 fn checksum(bytes: &[u8]) -> u32 {
@@ -47,7 +47,7 @@ impl Native {
   }
 
   fn info(&self, id: u8) -> Result<Info, Error> {
-    if id == 0 { Ok(ROOT) } else { Ok(self.entry(id)?.info) }
+    if id == 0 { Ok(ROOT) } else { Ok(Info { slot: id, ..self.entry(id)?.info }) }
   }
 
   fn child(&self, parent: u8, name: &[u8]) -> Option<u8> {
@@ -106,6 +106,44 @@ impl Volume for Native {
     let mut info = Info { kind, ..ROOT };
     info.name[..name.len()].copy_from_slice(name);
     *slot = Some(Entry { info, parent, lba: 0, sum: 0 });
+    Ok(())
+  }
+
+  fn source(&self, id: u8, leases: u32) -> Result<Info, Error> {
+    if id == 0 { return Err(Error::Denied); }
+    let info = self.info(id)?;
+    if leases & (1 << id) != 0 { return Err(Error::Busy); }
+    Ok(info)
+  }
+
+  fn relocate(&mut self, id: u8, dest: &Path, leases: u32) -> Result<(), Error> {
+    self.source(id, leases)?;
+    let mut parts = dest.components();
+    let name = parts.next_back().ok_or(Error::Denied)?;
+    let parent = self.walk(parts)?;
+    if self.info(parent)?.kind != Kind::Directory { return Err(Error::NotDirectory); }
+    if self.child(parent, name).is_some() { return Err(Error::Exists); }
+    // Check every descendant before changing the one parent link. A valid
+    // destination alone does not bound the lengths of the paths below it.
+    for (index, slot) in self.entries.iter().enumerate() {
+      if slot.is_none() { continue; }
+      let mut ancestor = index as u8 + 1;
+      let mut length = dest.as_str().len();
+      while ancestor != 0 {
+        if ancestor == id {
+          if index + 1 == parent as usize || length > super::MAX_PATH { return Err(Error::Path); }
+          if leases & (1 << (index + 1)) != 0 { return Err(Error::Busy); }
+          break;
+        }
+        let entry = self.entry(ancestor)?;
+        length += 1 + entry.info.name().len();
+        ancestor = entry.parent;
+      }
+    }
+    let entry = self.entries[id as usize - 1].as_mut().unwrap();
+    entry.parent = parent;
+    entry.info.name.fill(0);
+    entry.info.name[..name.len()].copy_from_slice(name);
     Ok(())
   }
 
@@ -241,7 +279,7 @@ impl Native {
         return Err(Error::Corrupt);
       }
       used |= mask(lba, size);
-      let info = Info { kind, size, name: name.try_into().unwrap() };
+      let info = Info { slot: 0, kind, size, name: name.try_into().unwrap() };
       table.entries[i] = Some(Entry { info, parent, lba, sum });
     }
     if bank.is_some() && sector[24..40] != used.to_le_bytes() { return Err(Error::Corrupt); }
@@ -271,6 +309,7 @@ impl Namespace for Native {
   fn list(&self, path: &Path, index: usize) -> Result<Option<Info>, Error> {
     let id = self.walk(path.components())?;
     if self.info(id)?.kind != Kind::Directory { return Err(Error::NotDirectory); }
-    Ok(self.entries.iter().flatten().filter(|e| e.parent == id).nth(index).map(|e| e.info))
+    self.entries.iter().enumerate().filter(|(_, e)| e.is_some_and(|entry| entry.parent == id))
+      .nth(index).map(|(i, _)| self.info(i as u8 + 1)).transpose()
   }
 }

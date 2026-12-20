@@ -107,7 +107,7 @@ fn inspected(mut report: block::Report) {
     }
     _ if !complete => Err(IO),
     128 => {
-      let label = b"HOS adventure disk v1";
+      let label: &[u8] = if cfg!(feature = "desktop") { b"HOS village disk v1" } else { b"HOS adventure disk v1" };
       let bytes = sectors.as_flattened();
       if bytes.len() != 512 || !bytes.starts_with(label) || bytes[label.len()..].iter().any(|&b| b != 0) {
         Err(MEDIA)
@@ -139,7 +139,7 @@ fn advance(report: fs::Report) {
   let save = SLOT.lock(|slot| match *slot { Slot::Active(save) => save, _ => None });
   if matches!(report.op, Op::Mount(_) | Op::Format(_)) && let Err(error) = report.result {
     // Never unmount somebody else's volume or treat an I/O error as blank.
-    if matches!(report.op, Op::Mount(_)) && save.is_some() && error == Error::Corrupt {
+    if !cfg!(feature = "desktop") && matches!(report.op, Op::Mount(_)) && save.is_some() && error == Error::Corrupt {
       if let Err(e) = probe(SECTORS - 1, 1) { finish(Err(e)); }
     } else { finish(Err(diagnostic(error))); }
     return;

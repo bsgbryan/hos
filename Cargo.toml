@@ -4,14 +4,14 @@ members = ["tests", "apps/adventure", "apps/explorer"]
 default-members = ["."]
 
 [workspace.package]
-version = "0.28.0"
+version = "0.29.0"
 edition = "2024"
 
 # The image packages expose only board selection. Their shared kernel source
 # also references the root package's other image switches.
 [workspace.lints.rust]
 unexpected_cfgs = { level = "deny", check-cfg = [
-    'cfg(feature, values("adventure", "block_test", "channel_test", "ecs_test", "exception_test", "explorer", "fs_test", "graphics", "io_test", "memory_test", "scheduler_test", "sim_test", "simulation", "smp_test", "timer_test"))',
+    'cfg(feature, values("adventure", "block_test", "channel_test", "desktop", "ecs_test", "exception_test", "explorer", "fs_test", "graphics", "io_test", "memory_test", "scheduler_test", "sim_test", "simulation", "smp_test", "timer_test"))',
 ] }
 
 [package]
@@ -43,6 +43,7 @@ graphics = ["simulation"]
 adventure = ["graphics"]
 explorer = []
 writable = ["explorer"]
+desktop = ["adventure", "writable"]
 sim_test = ["simulation"]
 bsp_rpi3 = []
 bsp_rpi4 = []

@@ -61,13 +61,45 @@ pub(crate) struct View {
   pub name: [u8; 20],
   pub carrying: bool,
   pub cursor: usize,
+  #[cfg(any(feature = "desktop", test))]
+  pub village: Option<Village>,
 }
 
 impl View {
   pub const fn new() -> Self {
     Self { path: Path::ROOT, entries: [None; SLOTS], len: 0, selected: 0,
       mode: Mode::Room, notice: None, busy: false, page: Page::EMPTY,
-      free: None, prompt: Prompt::None, name: [0; 20], carrying: false, cursor: 0 }
+      free: None, prompt: Prompt::None, name: [0; 20], carrying: false, cursor: 0,
+      #[cfg(any(feature = "desktop", test))]
+      village: None }
+  }
+}
+
+#[cfg(any(feature = "desktop", test))]
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub(crate) enum Place { Home, Library, Workshop, Arcade, Observatory }
+
+#[cfg(any(feature = "desktop", test))]
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub(crate) struct Village {
+  pub door: usize,
+  pub place: Place,
+  pub counters: [usize; 7],
+}
+
+#[cfg(any(feature = "desktop", test))]
+impl Village {
+  pub const START: Self = Self { door: 0, place: Place::Home, counters: [0; 7] };
+
+  pub fn walk(&mut self, key: char) {
+    use Place::*;
+    if self.place != Home { return; }
+    match key {
+      'a' => self.door &= !1, 'd' => self.door |= 1,
+      'w' => self.door &= !2, 's' => self.door |= 2,
+      'e' => self.place = [Library, Workshop, Arcade, Observatory][self.door],
+      _ => {}
+    }
   }
 }
 
@@ -83,6 +115,8 @@ pub(crate) struct Browser<'a> {
   view: View,
   reader: Reader,
   mounted: bool,
+  desktop: bool,
+  leaving: bool,
   writable: bool,
   generation: Option<u64>,
   clipboard: Option<Change>,
@@ -99,17 +133,63 @@ impl<'a> Browser<'a> {
     for shelf in &mut shelves[1..] { *shelf = world.spawn()?; }
     for shelf in shelves { world.insert(shelf, Object::default())?; }
     Ok(Self { world, shelves, view: View::new(), reader: Reader::new(), mounted: false,
-      writable: false, generation: None, clipboard: None, focus: None,
+      desktop: false, leaving: false, writable: false, generation: None, clipboard: None, focus: None,
       destination: Path::ROOT, listing: None })
   }
 
   pub fn view(&self) -> &View { &self.view }
 
+  #[cfg(not(feature = "desktop"))]
   pub fn enable_writes(&mut self) { self.writable = true; }
 
+  #[cfg(any(feature = "desktop", test))]
+  pub fn enter(&mut self, writable: bool) {
+    assert!(!self.mounted && !self.view.busy);
+    self.view = View::new();
+    self.reader = Reader::new();
+    self.desktop = true;
+    self.writable = writable;
+    self.generation = None;
+    self.clipboard = None;
+    self.focus = None;
+    self.destination = Path::ROOT;
+    self.listing = None;
+  }
+
+  #[cfg(any(feature = "desktop", test))]
+  pub fn leave(&mut self, village: &mut Village) -> Option<Op> {
+    if self.view.busy || self.view.prompt != Prompt::None { return None; }
+    if !self.mounted { village.place = Place::Home; return None; }
+    self.leaving = true;
+    self.view.busy = true;
+    Some(Op::Unmount)
+  }
+
+  #[cfg(any(feature = "desktop", test))]
+  pub fn reply(&mut self, village: &mut Village, report: Report) -> Option<Op> {
+    if !self.leaving { return self.complete(report); }
+    if !matches!(report.op, Op::Unmount)
+      || !matches!(report.result, Ok(Value::Done) | Err(fs::Error::Unmounted)) {
+      return self.fail("Unmount failed - Q retry");
+    }
+    self.leaving = false;
+    self.view.busy = false;
+    self.mounted = false;
+    village.place = Place::Home;
+    None
+  }
+
+  fn reserved(&self) -> Option<u8> {
+    if !self.desktop || self.view.path != Path::ROOT { return None; }
+    self.view.entries.iter().flatten().find(|entry| entry.name() == "quest").map(|entry| entry.slot)
+  }
+
   pub fn allows(&self, op: &Op) -> bool {
+    if self.leaving { return matches!(op, Op::Unmount); }
     permitted(op) || (self.writable && match op {
-      Op::Change(generation, _, _) => self.generation == Some(*generation),
+      Op::Change(generation, path, action) => self.generation == Some(*generation)
+        && !(self.desktop && path.as_str() == "/quest")
+        && !matches!(action, Change::Move(slot) if self.reserved() == Some(*slot)),
       Op::Write(..) => self.view.prompt == Prompt::Edit,
       _ => false,
     })
@@ -120,6 +200,7 @@ impl<'a> Browser<'a> {
   }
 
   fn change(&mut self, path: Path, change: Change) -> Option<Op> {
+    if self.desktop && path.as_str() == "/quest" { return self.fail("Reserved for Arcade"); }
     let generation = self.generation?;
     self.view.busy = true;
     Some(Op::Change(generation, path, change))
@@ -131,6 +212,11 @@ impl<'a> Browser<'a> {
     if self.view.busy { return None; }
     if self.view.free.is_none() || (!self.mounted && !self.view.prompt.editing()) {
       return self.input(Command::key(key)?);
+    }
+    if self.view.prompt == Prompt::None && matches!(key, 'm' | 't' | 'x' | 'i')
+      && self.view.entries[self.view.selected].is_some_and(|info| self.reserved() == Some(info.slot)) {
+      self.view.notice = Some("Reserved for Arcade");
+      return None;
     }
     let v = &mut self.view;
     // Never submit the valid prefix of a rejected paste. Latch the error
@@ -253,6 +339,7 @@ impl<'a> Browser<'a> {
   }
 
   pub fn fail(&mut self, reason: &'static str) -> Option<Op> {
+    self.leaving = false;
     self.view.busy = false;
     if !self.view.prompt.editing() {
       self.view.mode = Mode::Room;
@@ -422,6 +509,50 @@ mod tests {
     assert!(matches!(finish, Op::Space));
     assert!(reply(b, finish, space(end_generation)).is_none());
     assert!(!b.view().busy);
+  }
+
+  #[test]
+  fn village_edges_and_repeated_storage_handoffs() {
+    use Place::*;
+    let mut v = Village::START;
+    let mut store = Store::default();
+    let mut b = Browser::new(&mut store).unwrap();
+    for (keys, place) in [("waae", Library), ("dde", Workshop), ("sse", Observatory), ("ae", Arcade)] {
+      for key in keys.chars() { v.walk(key); }
+      v.walk('e');
+      assert_eq!(v.place, place);
+      v.place = Home;
+    }
+    for i in 0..1024 {
+      let write = i % 2 == 0;
+      v.place = if write { Workshop } else { Library };
+      b.enter(write);
+      assert_eq!(*b.view(), View::new());
+      assert!(!b.allows(&Op::Unmount));
+      listing(&mut b, Refresh, &["quest"], 7);
+      assert_eq!(b.view.free.is_some(), write);
+      if write {
+        for key in "mtxi".chars() {
+          assert!(b.key(key).is_none());
+          assert_eq!(b.view.notice, Some("Reserved for Arcade"));
+          assert!(b.clipboard.is_none());
+        }
+        for key in "fquest".chars() { b.key(key); }
+        assert!(b.leave(&mut v).is_none());
+        assert_eq!(&b.view.name[..5], b"quest");
+        assert!(b.key('\n').is_none());
+        assert!(!b.allows(&Op::Change(7, Path::parse("/quest").unwrap(), Change::Delete)));
+        assert!(!b.allows(&Op::Change(7, Path::parse("/other").unwrap(), Change::Move(b.reserved().unwrap()))));
+      }
+      for result in [Err(fs::Error::Busy), Ok(Value::Done)] {
+        let op = b.leave(&mut v).unwrap();
+        assert!(b.allows(&op) && !b.allows(&Op::Space));
+        assert!(b.leave(&mut v).is_none());
+        b.reply(&mut v, Report { op, result, io: fs::IoStats::default() });
+        assert_eq!(v.place == Home, !b.mounted);
+      }
+      assert_eq!(v.place, Home);
+    }
   }
 
   #[test]

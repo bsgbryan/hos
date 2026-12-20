@@ -122,31 +122,50 @@ class LibraryDisk(unittest.TestCase):
                     b'R     Refresh room', b'A/W   Previous', b'D/S   Next', b'B     Close'):
             self.assertIn(key, files['/Controls.txt'])
 
+    def test_desktop_cli_preserves_library_and_marks_only_sector_128(self):
+        plain = self.path.with_suffix('.plain')
+        library_disk.create(plain)
+        result = self.cli('--desktop', self.path)
+        self.assertEqual((result.returncode, result.stderr), (0, ''))
+        self.assertEqual(self.path.stat().st_size, 32 << 20)
+        with self.path.open('rb') as disk, plain.open('rb') as reference:
+            volume = disk.read(128 * 512)
+            self.assertEqual(volume, reference.read(128 * 512))
+            self.assertEqual(self.check_bank(volume, 0), self.check_bank(volume, 1))
+            self.assertEqual(disk.read(512), b'HOS village disk v1'.ljust(512, b'\0'))
+            reference.seek(512, 1)
+            while chunk := disk.read(1 << 20):
+                self.assertTrue(chunk == reference.read(len(chunk)), 'unexpected data after village marker')
+
     def test_creation_memory_budget(self):
         # A sparse card should cost far less than a full 32 MiB Python buffer.
-        tracemalloc.start()
-        try:
-            library_disk.create(self.path)
-            peak = tracemalloc.get_traced_memory()[1]
-        finally:
-            tracemalloc.stop()
-        self.assertLess(peak, 1 << 20)
+        for desktop in (False, True):
+            with self.subTest(desktop=desktop):
+                tracemalloc.start()
+                try:
+                    library_disk.create(self.path, desktop=desktop)
+                    peak = tracemalloc.get_traced_memory()[1]
+                finally:
+                    tracemalloc.stop()
+                self.path.unlink()
+                self.assertLess(peak, 1 << 20)
 
     def test_competing_creators_and_recovery(self):
-        def attempt(_):
+        def attempt(desktop):
             try:
-                library_disk.create(self.path)
-                return True
+                library_disk.create(self.path, desktop=desktop)
+                return desktop
             except FileExistsError:
-                return False
+                return None
 
         with ThreadPoolExecutor(max_workers=8) as pool:
-            self.assertEqual(sum(pool.map(attempt, range(64))), 1)
+            winners = [mode for mode in pool.map(attempt, [False, True] * 32) if mode is not None]
+        self.assertEqual(len(winners), 1)
         self.assertEqual(list(self.path.parent.iterdir()), [self.path])
         other = self.path.with_suffix('.new')
-        library_disk.create(other)
+        library_disk.create(other, desktop=winners[0])
         with self.path.open('rb') as winner, other.open('rb') as fresh:
-            self.assertEqual(winner.read(65536), fresh.read(65536))
+            self.assertEqual(winner.read(129 * 512), fresh.read(129 * 512))
             self.assertEqual(winner.seek(0, 2), fresh.seek(0, 2))
 
     def test_existing_media_and_symlinks(self):
@@ -156,11 +175,14 @@ class LibraryDisk(unittest.TestCase):
         for path in (self.path, link):
             with self.assertRaises(FileExistsError):
                 library_disk.create(path)
-            result = self.cli(path)
-            self.assertEqual(result.returncode, 1)
-            self.assertIn('Cannot create library disk', result.stderr)
-            self.assertNotIn('Traceback', result.stderr)
-            self.assertEqual(self.path.read_bytes(), b'keep this save')
+            for flags in ((), ('--desktop',)):
+                with self.subTest(path=path, flags=flags):
+                    result = self.cli(*flags, path)
+                    self.assertEqual(result.returncode, 1)
+                    self.assertIn('Cannot create library disk', result.stderr)
+                    self.assertNotIn('Traceback', result.stderr)
+                    self.assertEqual(self.path.read_bytes(), b'keep this save')
+                    self.assertTrue(link.is_symlink())
         self.path.unlink()
         with self.assertRaises(FileExistsError):
             library_disk.create(link)

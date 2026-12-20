@@ -1,6 +1,7 @@
 /target
 /saves/*/quest.img
 /saves/*/library.img
+/saves/*/village.img
 
 kernel8.img
 demo_payload_rpi3.img

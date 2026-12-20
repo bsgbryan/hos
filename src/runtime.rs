@@ -9,7 +9,7 @@ mod channel_test;
 mod echo;
 #[cfg(feature = "explorer")]
 mod explorer;
-#[cfg(feature = "simulation")]
+#[cfg(all(feature = "simulation", not(feature = "desktop")))]
 mod simulation;
 #[cfg(feature = "adventure")]
 mod checkpoint;
@@ -46,14 +46,14 @@ use crate::library::Renderer;
 use crate::synchronization::{BootLock, interface::Mutex};
 #[cfg(all(feature = "graphics", not(feature = "adventure")))]
 use crate::{graphics::Renderer, sim::State};
-#[cfg(feature = "adventure")]
+#[cfg(all(feature = "adventure", not(feature = "desktop")))]
 use crate::{scene::Renderer, adventure::State};
 
 // Only foreground tasks on core 0 access the canvas, never IRQs or workers.
 #[cfg(any(feature = "graphics", feature = "explorer"))]
 static SCREEN: BootLock<Renderer> = BootLock::new(Renderer::new());
 
-#[cfg(feature = "graphics")]
+#[cfg(all(feature = "graphics", not(feature = "desktop")))]
 fn show(state: State, playing: bool) {
   if SCREEN.lock(|screen| screen.submit(state, playing)) {
     // The scheduler diagnostic image also owns slots 6 and 7.
@@ -107,7 +107,10 @@ fn dispatch<const N: usize>(scheduler: &mut Scheduler<'_, TimeManager, N>) {
   if let Err((id, error)) = scheduler.round(&Local) {
     #[cfg(feature = "simulation")]
     if id == 0 {
+      #[cfg(not(feature = "desktop"))]
       simulation::alarm_failed();
+      #[cfg(feature = "desktop")]
+      explorer::alarm_failed();
       return;
     }
     if id == IO_TASK {
@@ -122,15 +125,19 @@ pub fn run(uart: &'static dyn All) -> ! {
   let clock = time_manager();
   #[cfg(feature = "explorer")]
   let mut shelves = crate::ecs::Store::default();
-  #[cfg(feature = "explorer")]
+  #[cfg(all(feature = "explorer", not(feature = "desktop")))]
   let mut echo = explorer::task(uart, &mut shelves);
+  #[cfg(feature = "desktop")]
+  let mut arcade = crate::adventure::Stores::default();
+  #[cfg(feature = "desktop")]
+  let mut echo = explorer::desktop(uart, &mut shelves, &mut arcade);
   #[cfg(not(any(feature = "simulation", feature = "explorer")))]
   let mut state = echo::Echo::default();
   #[cfg(not(any(feature = "simulation", feature = "explorer")))]
   let mut echo = || state.step(|| uart.try_read_char(), crate::io::echo);
-  #[cfg(feature = "simulation")]
+  #[cfg(all(feature = "simulation", not(feature = "desktop")))]
   let mut simulation_stores = simulation::Stores::default();
-  #[cfg(feature = "simulation")]
+  #[cfg(all(feature = "simulation", not(feature = "desktop")))]
   let mut echo = simulation::task(uart, &mut simulation_stores);
   let mut io = crate::io::task();
   let mut block = crate::block::task();
@@ -171,11 +178,16 @@ pub fn run(uart: &'static dyn All) -> ! {
       #[cfg(any(feature = "graphics", feature = "explorer"))]
       Task::new(budget, &mut draw),
     ]);
-    #[cfg(feature = "adventure")]
+    #[cfg(all(feature = "adventure", not(feature = "desktop")))]
     crate::info!("Adventure: g play, p pause, r reset, wasd move, e interact, k save, l load, ? status");
     #[cfg(all(feature = "simulation", not(feature = "adventure")))]
     crate::info!("Simulation: g play, p pause, r reset, wasd move, ? status");
-    #[cfg(feature = "explorer")]
+    #[cfg(feature = "desktop")]
+    {
+      crate::info!("Village: wasd walk, e enter, q home, r refresh counters");
+      crate::info!("Arcade: g play, p pause, r reset, wasd move, e interact, k save, l load");
+    }
+    #[cfg(all(feature = "explorer", not(feature = "desktop")))]
     if cfg!(feature = "writable") {
       crate::info!("Workshop: persistent HOSFS v2, n door, f file, e menu, i edit, Ctrl-S save");
     } else {

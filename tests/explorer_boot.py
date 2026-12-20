@@ -8,6 +8,7 @@ import tempfile
 import time
 from pathlib import Path
 
+from adventure_boot import GOLD, PAUSED, PLAY, visible
 from graphics_boot import display
 
 # Full 768x624 RGB frames, including the Kenney Micro Roguelike (CC0) player.
@@ -51,6 +52,44 @@ WORKSHOP = {
 }
 
 
+DESKTOP = {
+    'home': 'f1d2e7a0459e7660f33ae96d520063f97ab2ebe9cdd8db3f754933f7cf9dca10',
+    'workshop door': '3d0af757a89191177dbc360adb5d48d4ec944429f19390d3541d55757c1ff948',
+    'arcade door': 'a520003fbde491c29e427be284634c90082bc814e5b8c0686767bbf0a3712941',
+    'observatory door': 'ee74a06db8489eea668f57db5ac11ab8015fe76194200a17181b56dbc1a00d87',
+    'library': FRAMES['root'], 'workshop': WORKSHOP['root'], 'bad volume': FRAMES['bad volume'],
+    'no media': '7a00d8789f67f5b5d645e811b277ec4bd8c36704d3b6c2a4d826fafb5dc37ec2',
+    'draft q': 'c17166ca47ce3a03e4b59de1c062e58029a34e9c558af088293be8bc0caae8b7',
+    'read q': 'caa3cfb5464f29f45cfd2b36bc6bc168f172becb83dd38271b3fb16bd45a9a3d',
+    'arcade': '2ef11afcc860e79d1b1e7b4cd85e274884cd96ea9a8ce176d39fa77d62f43299',
+    'suspended': 'a3ae4132cd42ab0ef0299c2f74cb366254475955a1513e4295226f03c9567bc0',
+    'loaded': 'b8a34a7f046f39d2b5e84bc14a81433eb26fa821f7f05aa0bef1d11b257c90db',
+    'reserved': 'fe8c4247ab591c113d93288435241f92ec75e8a97ed11610cbc63483102b8988',
+}
+
+
+def check_desktop(disk, original, visit):
+    visit([(b'', 'home'), (b'enxfmt', 'library'), (b'qd', 'workshop door'), (b'e', 'workshop'),
+           (b'qaeqdeq' * 4, 'workshop door'), (b's', 'observatory door'), (b'e', 'stats'),
+           (b'r', 'refresh'), (b'qa', 'arcade door'), (b'e', 'arcade')])
+    # Queue returns behind an edit and a checkpoint. Each subsequent client
+    # must see a committed volume, with no input consumed by its predecessor.
+    visit([(b'defquiet\neeiq', 'draft q'), (b'\x13qaesdee', 'read q'), (b'qse', 'arcade'),
+           (b'gde', 'playing'), (b'q', 'arcade door'), (b'e', 'suspended'),
+           (b'kq', 'arcade door'), (b'wdesddm', 'reserved')], writes=True)
+    saved = disk.read_bytes()
+    if (saved[65536:] != original[65536:] or b'ADV\x01' not in saved[:65536]
+            or b'q'.ljust(512, b'\0') not in saved[2048:65536]):
+        raise RuntimeError('wrong desktop extents or write outside HOSFS')
+    visit([(b'esdee', 'read q'), (b'qsel', 'loaded'), (b'qwdesddxtm', 'reserved'),
+           (b'qefquest\nq', 'workshop door')])
+    visit([(b'e', 'no media'), (b'qsekq', 'arcade door')], missing=True)
+    disk.write_bytes(bytes(65536) + original[65536:])
+    visit([(b'e', 'bad volume'), (b'qsekq', 'arcade door'), (b'we', 'bad volume')])
+    disk.write_bytes(original[:65536] + bytes(len(original) - 65536))
+    visit([(b'sekq', 'arcade door'), (b'we', 'library')])
+
+
 def check_workshop(disk, original, visit):
     visit([(b'', 'root'), (b'nDesk\r', 'desk'), (b'eefDraft\n', 'file'), (b'eeiHello', 'draft'),
            (b'\x13', 'saved'), (b'tLog\n', 'rename'), (b'cbvCopy\n', 'copy'),
@@ -91,20 +130,44 @@ def main(qemu, machine, kernel, mode='readonly'):
     with tempfile.TemporaryDirectory() as temp:
         disk = Path(temp) / 'library.img'
         tool = Path(__file__).resolve().parents[1] / 'tools/library_disk.py'
-        subprocess.run([sys.executable, '-B', tool, disk], timeout=5, check=True)
+        options = ['--desktop'] if mode == 'desktop' else []
+        subprocess.run([sys.executable, '-B', tool, *options, disk], timeout=5, check=True)
         original = disk.read_bytes()
 
         frames = {**WORKSHOP, 'bad volume': FRAMES['bad volume']} if mode == 'writable' else FRAMES
 
-        def visit(route, snapshot=False, *, writes=False):
+        if mode == 'desktop':
+            frames = DESKTOP
+
+        def visit(route, snapshot=False, *, writes=False, missing=False):
             # Most boots use a writable disposable drive so an unintended guest
             # write cannot be hidden by the interactive target's overlay.
             before = disk.read_bytes()
-            with display(qemu, machine, kernel, disk, snapshot=snapshot) as (send, expect, screen):
+            with display(qemu, machine, kernel, None if missing else disk, snapshot=snapshot) as (send, expect, screen):
+                stats = None
                 for keys, name in route:
                     if keys:
                         send(keys)
                         expect(keys.replace(b'\r', b'\n'))
+                    if name == 'playing':
+                        visible(screen, (102, 594, GOLD), PLAY)
+                        continue
+                    if name == 'loaded':
+                        visible(screen, (102, 594, GOLD), PAUSED)
+                    if name in ('stats', 'refresh'):
+                        # Label/footer pixels are deterministic; UART counters
+                        # must change after echoing the entrance command.
+                        deadline = time.monotonic() + 5
+                        while True:
+                            frame = visible(screen, (240, 18, 'ffda71'), (42, 480, 'ffeacf'), (168, 582, 'ffeacf'))
+                            serial = frame[139*9*768:168*9*768]
+                            if serial != stats:
+                                stats = serial
+                                break
+                            if time.monotonic() >= deadline:
+                                raise RuntimeError('stale UART counters')
+                            time.sleep(0.02)
+                        continue
                     deadline = time.monotonic() + 5
                     while True:
                         actual = hashlib.sha256(screen()).hexdigest()
@@ -115,6 +178,11 @@ def main(qemu, machine, kernel, mode='readonly'):
                         time.sleep(0.02)
             if not writes and disk.read_bytes() != before:
                 raise RuntimeError('explorer changed its source image')
+
+        if mode == 'desktop':
+            check_desktop(disk, original, visit)
+            print(f'{machine}: village routing, counters, handoffs, saves and media safeguards passed')
+            return
 
         if mode == 'writable':
             check_workshop(disk, original, visit)

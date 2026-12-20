@@ -8,10 +8,15 @@ compile_error!("No BSP selected. Enable exactly one of `bsp_rpi3` or `bsp_rpi4`.
 #[cfg(all(feature = "bsp_rpi3", feature = "bsp_rpi4"))]
 compile_error!("Conflicting BSPs. Enable only one of `bsp_rpi3` or `bsp_rpi4`.");
 
-#[cfg(all(feature = "adventure", any(feature = "sim_test", feature = "fs_test", feature = "block_test")))]
+#[cfg(all(feature = "desktop", any(feature = "sim_test", feature = "fs_test", feature = "block_test",
+    feature = "scheduler_test", feature = "io_test", feature = "ecs_test", feature = "channel_test",
+    feature = "exception_test", feature = "timer_test", feature = "memory_test", feature = "smp_test")))]
+compile_error!("Desktop owns the console, display and storage; disable diagnostic images.");
+
+#[cfg(all(feature = "adventure", not(feature = "desktop"), any(feature = "sim_test", feature = "fs_test", feature = "block_test")))]
 compile_error!("Adventure requires exclusive simulation and SD access; disable sim_test, fs_test and block_test.");
 
-#[cfg(all(feature = "explorer", any(feature = "simulation", feature = "fs_test", feature = "block_test",
+#[cfg(all(feature = "explorer", not(feature = "desktop"), any(feature = "simulation", feature = "fs_test", feature = "block_test",
     feature = "scheduler_test", feature = "io_test")))]
 compile_error!("Explorer requires exclusive console and storage access; disable simulation and conflicting test images.");
 

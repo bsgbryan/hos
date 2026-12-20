@@ -82,13 +82,14 @@ class EditorChecks(unittest.TestCase):
 class BoardSelection(unittest.TestCase):
     def assert_rejected(self, expected, *features):
         result = check_kernel(*features)
-        self.assertNotEqual(result.returncode, 0, 'Cargo accepted an invalid BSP selection')
+        self.assertNotEqual(result.returncode, 0, 'Cargo accepted an invalid feature selection')
         errors = []
         for line in result.stdout.splitlines():
             event = json.loads(line)
             if event['reason'] != 'compiler-message':
                 continue
             diagnostic = event['message']
+            self.assertNotEqual(diagnostic['level'], 'warning', diagnostic['message'])
             if diagnostic['level'] == 'error':
                 files = [span['file_name'] for span in diagnostic['spans'] if span['is_primary']]
                 errors.append((files, diagnostic['message']))
@@ -127,6 +128,26 @@ class BoardSelection(unittest.TestCase):
             with self.subTest(feature=feature):
                 self.assert_rejected('Explorer requires exclusive console and storage access; disable simulation and conflicting test images.',
                                      'bsp_rpi3', 'explorer', feature)
+
+    def test_desktop_combines_adventure_and_writable_explorer(self):
+        for board in ('bsp_rpi3', 'bsp_rpi4'):
+            with self.subTest(board=board):
+                result = check_kernel(board, 'desktop')
+                self.assertEqual(result.returncode, 0, result.stderr + result.stdout)
+                events = list(map(json.loads, result.stdout.splitlines()))
+                self.assertFalse([e for e in events if e['reason'] == 'compiler-message'])
+                kernels = [set(e['features']) for e in events if e['reason'] == 'compiler-artifact'
+                           and e['target']['name'] == 'kernel' and e['target']['kind'] == ['bin']]
+                self.assertEqual(kernels, [{'default', board, 'desktop', 'adventure', 'graphics',
+                                            'simulation', 'writable', 'explorer'}])
+
+    def test_desktop_excludes_diagnostic_images(self):
+        diagnostics = ('exception_test', 'timer_test', 'scheduler_test', 'memory_test', 'smp_test',
+                       'channel_test', 'io_test', 'block_test', 'fs_test', 'ecs_test', 'sim_test')
+        for board, feature in itertools.product(('bsp_rpi3', 'bsp_rpi4'), diagnostics):
+            with self.subTest(board=board, feature=feature):
+                self.assert_rejected('Desktop owns the console, display and storage; disable diagnostic images.',
+                                     board, 'desktop', feature)
 
     def test_service_images_have_no_unexpected_diagnostics(self):
         features = ('io_test', 'block_test', 'fs_test', 'ecs_test', 'simulation', 'sim_test', 'graphics', 'adventure', 'explorer')

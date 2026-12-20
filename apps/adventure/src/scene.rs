@@ -158,8 +158,28 @@ fn layers(s: State, x: i32, y: i32) -> (u8, Option<u8>, Option<u8>) {
   (t.terrain, t.decoration, t.object)
 }
 
+// Standalone images own a canvas. On the desktop only this small state is
+// application-specific; the explorer supplies the same canvas for every turn.
+#[cfg(not(feature = "desktop"))]
 pub(crate) struct Renderer {
   canvas: Canvas,
+  scene: Scene,
+}
+
+#[cfg(not(feature = "desktop"))]
+impl Renderer {
+  pub(crate) const fn new() -> Self { Self { canvas: Canvas::new(), scene: Scene::new() } }
+
+  pub(crate) fn submit(&mut self, state: State, playing: bool) -> bool {
+    self.scene.submit(state, playing)
+  }
+
+  pub(crate) fn step(&mut self, put: impl FnMut(usize, usize, u32)) -> bool {
+    self.scene.step(&mut self.canvas, put)
+  }
+}
+
+pub(crate) struct Scene {
   latest: Option<View>,
   drawn: Option<View>,
   active: Option<View>,
@@ -170,10 +190,10 @@ pub(crate) struct Renderer {
   dirty: [u32; 26],
 }
 
-impl Renderer {
+impl Scene {
   pub(crate) const fn new() -> Self {
     Self {
-      canvas: Canvas::new(), latest: None, drawn: None, active: None,
+      latest: None, drawn: None, active: None,
       camera: Camera(0, 0), scrolling: false, row: 0, dirty: [0; 26],
     }
   }
@@ -190,15 +210,15 @@ impl Renderer {
     true
   }
 
-  fn background(&mut self, x: i32, y: i32, tile: (u8, Option<u8>, Option<u8>)) {
+  fn background(&self, canvas: &mut Canvas, x: i32, y: i32, tile: (u8, Option<u8>, Option<u8>)) {
     let (u, v) = (x * 8 - self.camera.0, y * 8 - self.camera.1);
-    self.canvas.rect(u, v, 8, 8, DARK);
-    self.canvas.sprite(u, v, tile.0);
-    if let Some(id) = tile.1 { self.canvas.sprite(u, v, id); }
-    if let Some(id) = tile.2 { self.canvas.sprite(u, v, id); }
+    canvas.rect(u, v, 8, 8, DARK);
+    canvas.sprite(u, v, tile.0);
+    if let Some(id) = tile.1 { canvas.sprite(u, v, id); }
+    if let Some(id) = tile.2 { canvas.sprite(u, v, id); }
   }
 
-  fn compose_row(&mut self, view: View) {
+  fn compose_row(&mut self, canvas: &mut Canvas, view: View) {
     let Camera(cx, cy) = self.camera;
     let y = cy / 8 + self.row;
     // A moving camera can expose a partial 33rd column and 25th row.
@@ -211,12 +231,12 @@ impl Renderer {
           && (x, y) != (view.state.x, view.state.y) && tile == layers(old.state, x, y) { continue; }
         self.dirty[self.row as usize] |= 1 << (x - cx / 8);
       }
-      self.background(x, y, tile);
+      self.background(canvas, x, y, tile);
     }
   }
 
-  fn overlay(&mut self, view: View) {
-    view.player(&mut self.canvas, self.camera);
+  fn overlay(&mut self, canvas: &mut Canvas, view: View) {
+    view.player(canvas, self.camera);
     // Repair any spill from the partial bottom row before scanout. Only
     // transfer HUD regions whose contents changed on the physical display.
     let mut mask = u32::MAX;
@@ -227,11 +247,11 @@ impl Renderer {
       if old.state.message != view.state.message { mask |= 0x03ff_fe00; }
       if old.playing != view.playing { mask |= 0xfc00_0000; }
     }
-    if mask != 0 || self.camera.1 % 8 != 0 { hud(&mut self.canvas, view); }
+    if mask != 0 || self.camera.1 % 8 != 0 { hud(canvas, view); }
     self.dirty[24..].fill(mask);
   }
 
-  fn begin(&mut self, latest: View) {
+  fn begin(&mut self, canvas: &mut Canvas, latest: View) {
     let next = if self.drawn.is_none() { latest.target() } else { self.camera.follow(latest.target()) };
     self.scrolling = self.drawn.is_none() || next != self.camera;
     self.camera = next;
@@ -247,28 +267,28 @@ impl Renderer {
       let (col, row) = (s.x - next.0 / 8, s.y - next.1 / 8);
       if (0..32).contains(&col) && (0..24).contains(&row) {
         self.dirty[row as usize] |= 1 << col;
-        self.background(s.x, s.y, layers(latest.state, s.x, s.y));
+        self.background(canvas, s.x, s.y, layers(latest.state, s.x, s.y));
       }
     }
     self.row = 24;
   }
 
   // One map row, one overlay, or at most 256 * 3 * 3 output pixels per turn.
-  pub(crate) fn step(&mut self, mut put: impl FnMut(usize, usize, u32)) -> bool {
+  pub(crate) fn step(&mut self, canvas: &mut Canvas, mut put: impl FnMut(usize, usize, u32)) -> bool {
     let Some(latest) = self.latest else { return false; };
     if self.active.is_none() {
       if self.drawn == Some(latest) && self.camera == latest.target() { return false; }
-      self.begin(latest);
+      self.begin(canvas, latest);
     }
     let view = self.active.unwrap();
     let rows = 24 + i32::from(self.camera.1 % 8 != 0);
     if self.row < rows {
-      self.compose_row(view);
+      self.compose_row(canvas, view);
       self.row += 1;
       return true;
     }
     if self.row == rows {
-      self.overlay(view);
+      self.overlay(canvas, view);
       self.row += 1;
       return true;
     }
@@ -280,7 +300,7 @@ impl Renderer {
         let left = mask.trailing_zeros() as usize * 8;
         mask &= mask - 1;
         for x in left..left + 8 {
-          let color = self.canvas.get(x, y);
+          let color = canvas.get(x, y);
           for dy in 0..3 {
             for dx in 0..3 { put(x * 3 + dx, y * 3 + dy, color); }
           }
@@ -441,7 +461,7 @@ mod tests {
         });
         assert_eq!(more, turn != turns || camera == Camera(4, 4));
       }
-      assert_eq!(r.camera, camera);
+      assert_eq!(r.scene.camera, camera);
       assert_eq!(writes, 768 * 576);
       sample(&frame, 38 - camera.0 as usize, 17 - camera.1 as usize, GOLD);
       for y in 192..208 {
@@ -502,7 +522,7 @@ mod tests {
     s.y = 39;
     r.submit(s, false);
     for _ in 0..220 { assert!(r.step(|x, y, color| frame[y * 768 + x] = color)); }
-    assert_eq!(r.camera, Camera(8, 8));
+    assert_eq!(r.scene.camera, Camera(8, 8));
     s.x = 17;
     s.y = 13;
     r.submit(s, false);

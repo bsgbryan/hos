@@ -138,11 +138,15 @@ def _volume():
     return volume
 
 
-def create(path: Path) -> None:
+def create(path: Path, *, desktop=False) -> None:
     # Publish only a completed image. Unlike rename, link fails atomically
     # if another creator won the race (including a dangling symlink).
     with tempfile.NamedTemporaryFile(dir=path.parent) as disk:
         disk.write(_volume())
+        if desktop:
+            # Outside the filesystem, distinct from the blank quest disk marker.
+            disk.seek(128 * 512)
+            disk.write(b'HOS village disk v1')
         disk.truncate(32 << 20)
         disk.flush()
         os.link(disk.name, path)
@@ -151,8 +155,9 @@ def create(path: Path) -> None:
 if __name__ == '__main__':
     parser = argparse.ArgumentParser(description=__doc__)
     parser.add_argument('path', type=Path, metavar='PATH')
+    parser.add_argument('--desktop', action='store_true', help='mark for shared village checkpoints')
     args = parser.parse_args()
     try:
-        create(args.path)
+        create(args.path, desktop=args.desktop)
     except OSError as error:
         parser.exit(1, f'Cannot create library disk {args.path}: {error.strerror}\n')

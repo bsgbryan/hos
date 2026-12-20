@@ -13,10 +13,8 @@ bsp_rpi4 = []
 
 # Paths shared with the kernel mention image switches. Recognize those cfgs
 # without exposing firmware image features as native test options.
-[lints.rust]
-unexpected_cfgs = { level = "deny", check-cfg = [
-    'cfg(feature, values("adventure", "block_test", "explorer", "fs_test", "graphics", "io_test", "scheduler_test", "sim_test", "simulation", "smp_test"))',
-] }
+[lints]
+workspace = true
 
 [[test]]
 name = "unit"

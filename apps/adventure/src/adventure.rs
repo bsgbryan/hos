@@ -274,6 +274,9 @@ pub(crate) struct Controls {
 }
 
 impl Controls {
+  #[cfg(feature = "desktop")]
+  pub fn busy(&self) -> bool { self.busy }
+
   pub fn view(&self, game: &Game<'_>) -> State {
     let mut view = game.state();
     if let Some(text) = self.notice { view.message = text; }

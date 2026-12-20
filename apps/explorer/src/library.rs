@@ -311,8 +311,69 @@ fn reader_header(c: &mut Canvas, v: &View) {
   c.rect(0, 23, 256, 1, BRASS);
 }
 
+#[cfg(any(feature = "desktop", test))]
+fn village_band(c: &mut Canvas, village: crate::explorer::Village, phase: usize) {
+  let stats = village.place == crate::explorer::Place::Observatory;
+  match phase {
+    0..=12 => {
+      let y = phase as i32 * 16;
+      c.rect(0, y, 256, 16, if stats { PANEL } else { 0x486737 });
+      if !stats {
+        for x in (0..256).step_by(16) {
+          c.rect(x + y / 2 % 16, y + 5, 2, 3, JADE);
+          c.rect(x + 3, y + 7, 2, 2, 0x355329);
+        }
+        c.rect(120, y, 16, 16, BRASS);
+      }
+    }
+    13 => {
+      c.rect(0, 0, 256, 20, NIGHT);
+      c.rect(0, 188, 256, 20, NIGHT);
+      if stats {
+        text(c, 80, 6, b"HOS OBSERVATORY", GOLD);
+        text(c, 56, 194, b"R REFRESH    Q VILLAGE", PAPER);
+      } else {
+        text(c, 95, 6, b"HOS VILLAGE", GOLD);
+        text(c, 26, 194, b"WASD WALK    E ENTER    Q RETURN", PAPER);
+        for y in [86, 170] { c.rect(57, y, 142, 12, BRASS); }
+      }
+    }
+    _ if stats => {
+      let labels: [&[u8]; 7] = [b"CORES ONLINE", b"UPTIME SEC", b"TIMER HZ", b"64K FRAMES USED",
+        b"64K FRAMES FREE", b"UART COMPLETED", b"UART BYTES"];
+      for i in ((phase - 14) * 2..(phase - 13) * 2).take_while(|&i| i < labels.len()) {
+        let y = 34 + i as i32 * 21;
+        text(c, 14, y, labels[i], PAPER);
+        number(c, 120, y, village.counters[i], JADE);
+      }
+    }
+    _ => {
+      let i = phase - 14;
+      let names: [&[u8]; 4] = [b"LIBRARY", b"WORKSHOP", b"ARCADE", b"OBSERVATORY"];
+      let x = 64 + (i as i32 % 2) * 128;
+      let y = 27 + (i as i32 / 2) * 84;
+      let focus = village.door == i;
+      c.rect(x - 43, y + 14, 86, 45, WOOD);
+      for r in 0..5 { c.rect(x - 36 - r * 3, y + r * 4, 72 + r * 6, 4, [EDGE, ROSE, PANEL, NIGHT][i]); }
+      c.rect(x - 41, y + 21, 82, 14, NIGHT);
+      text(c, x - names[i].len() as i32 * 3, y + 24, names[i], if focus { GOLD } else { PAPER });
+      for dx in [-28, 28] {
+        c.rect(x + dx - 6, y + 40, 12, 10, GOLD);
+        c.rect(x + dx, y + 40, 1, 10, WOOD);
+      }
+      c.rect(x - 9, y + 37, 18, 22, if focus { GOLD } else { EDGE });
+      c.rect(x - 7, y + 39, 14, 20, NIGHT);
+      // The sprite extends six rows beyond the door onto the path.
+      c.rect(x - 4, y + 59, 8, 6, BRASS);
+      if focus { c.sprite(x - 4, y + 57, 5); }
+    }
+  }
+}
+
 pub(crate) struct Renderer {
   canvas: Canvas,
+  #[cfg(any(feature = "desktop", test))]
+  game: Option<crate::scene::Scene>,
   current: View,
   latest: View,
   initialized: bool,
@@ -329,17 +390,31 @@ const SCAN: usize = 18;
 impl Renderer {
   pub(crate) const fn new() -> Self {
     Self {
+      #[cfg(any(feature = "desktop", test))]
+      game: None,
       canvas: Canvas::new(), current: View::new(), latest: View::new(),
       initialized: false, pending: false, dirty: [0; 208], phase: IDLE, scan: 0,
     }
   }
 
+  #[cfg(any(feature = "desktop", test))]
+  pub(crate) fn submit_game(&mut self, state: crate::adventure::State, playing: bool) -> bool {
+    self.game.get_or_insert_with(crate::scene::Scene::new).submit(state, playing)
+  }
+
   /// A newer request replaces only the waiting frame, never the one in flight.
   pub(crate) fn submit(&mut self, view: &View) -> bool {
-    if view.len > view.entries.len() || view.selected >= view.len.max(1)
-      || ((self.initialized || self.pending) && self.latest == *view) {
-      return false;
+    if view.len > view.entries.len() || view.selected >= view.len.max(1) { return false; }
+    #[cfg(any(feature = "desktop", test))]
+    if view.village.is_some_and(|v| v.door >= 4) { return false; }
+    #[cfg(any(feature = "desktop", test))]
+    if self.game.take().is_some() {
+      // The game may have overwritten any part of the shared canvas.
+      self.initialized = false;
+      self.pending = false;
+      self.phase = IDLE;
     }
+    if (self.initialized || self.pending) && self.latest == *view { return false; }
     self.latest = *view;
     self.pending = !self.initialized || self.current != *view;
     true
@@ -348,6 +423,17 @@ impl Renderer {
   fn begin(&mut self) {
     let old = &self.current;
     let new = &self.latest;
+    #[cfg(any(feature = "desktop", test))]
+    if self.initialized && let (Some(from), Some(to)) = (old.village, new.village)
+      && from.place == crate::explorer::Place::Home && from.place == to.place {
+      // Only the sign, door outline and player can differ. Skip the lawn.
+      for door in [from.door, to.door] {
+        let y = 27 + door / 2 * 84;
+        let center = 8 + door % 2 * 16;
+        for mask in &mut self.dirty[y + 24..y + 32] { *mask |= 1023 << (center - 5); }
+        for mask in &mut self.dirty[y + 37..y + 65] { *mask |= 15 << (center - 2); }
+      }
+    } else if old.village.is_some() || new.village.is_some() { self.initialized = false; }
     let reader = new.mode == Mode::Reader;
     if old.prompt != new.prompt || old.name != new.name || old.free != new.free || old.carrying != new.carrying {
       self.dirty[184..].fill(u32::MAX);
@@ -390,6 +476,8 @@ impl Renderer {
     self.initialized = true;
     self.pending = false;
     self.phase = 0;
+    #[cfg(any(feature = "desktop", test))]
+    if new.village.is_some() && self.dirty[0] == 0 { self.phase = 14; }
     self.scan = 0;
   }
 
@@ -400,6 +488,11 @@ impl Renderer {
     let c = &mut self.canvas;
     let phase = self.phase;
     self.phase += 1;
+    #[cfg(any(feature = "desktop", test))]
+    if let Some(village) = v.village {
+      village_band(c, village, phase);
+      return true;
+    }
     if v.mode == Mode::Reader {
       if phase == 0 && self.dirty[0] == 0 { return false; }
       if phase > 0 && self.dirty[24 + (phase - 1) * 10] == 0 { return false; }
@@ -453,6 +546,8 @@ impl Renderer {
   /// True means schedule another turn. One composition band or at most
   /// 256 * 3 * 3 physical writes, including on the final (false) turn.
   pub(crate) fn step(&mut self, mut put: impl FnMut(usize, usize, u32)) -> bool {
+    #[cfg(any(feature = "desktop", test))]
+    if let Some(game) = &mut self.game { return game.step(&mut self.canvas, put); }
     if self.phase == IDLE {
       if !self.pending { return false; }
       self.begin();
@@ -540,6 +635,51 @@ mod tests {
         }
       }
     }
+  }
+
+  #[test]
+  fn village_walk_scanout_matches_full_repaint_on_every_route() {
+    use crate::explorer::Village;
+    let mut r = Renderer::new();
+    let mut frame = vec![0; FRAME];
+    for (step, door) in [0, 1, 3, 2, 0, 3, 1, 2, 3, 0].into_iter().enumerate() {
+      let mut v = View::new();
+      v.village = Some(Village { door, ..Village::START });
+      assert!(r.submit(&v));
+      let (_, writes) = drain(&mut r, |x, y, color| frame[768 * y + x] = color);
+      assert_eq!(writes, if step == 0 { FRAME } else { 2 * (80 * 8 + 32 * 28) * 9 });
+      let mut fresh = Renderer::new();
+      assert!(fresh.submit(&v));
+      drain(&mut fresh, |x, y, color| assert_eq!(frame[768 * y + x], color));
+      assert!(!r.submit(&v));
+      v.village = Some(Village { door: 4, ..Village::START });
+      assert!(!r.submit(&v));
+    }
+  }
+
+  #[test]
+  fn desktop_shared_canvas_invalidates_abandoned_frames_and_sleeps() {
+    use crate::{adventure::State, explorer::{Place, Village}};
+    let mut r = Renderer::new();
+    let mut v = View::new();
+    v.village = Some(Village::START);
+    assert_eq!(render(&mut r, &v), (226, FRAME));
+    check_text(&r.canvas, 95, 6, b"HOS VILLAGE", GOLD);
+    for turns in [0, 1, 25, 100, 232, 234] {
+      assert!(r.submit_game(State::INITIAL, false));
+      for _ in 0..turns {
+        let mut writes = 0;
+        r.step(|_, _, _| writes += 1);
+        assert!(writes <= 2304);
+      }
+      assert_eq!(render(&mut r, &v), (226, FRAME));
+      assert_eq!(r.canvas.get(255, 207), NIGHT);
+      assert!(!r.step(|_, _, _| panic!("idle write")));
+    }
+    v.village = Some(Village { place: Place::Observatory, counters: [usize::MAX; 7], door: 3 });
+    assert_eq!(render(&mut r, &v), (226, FRAME));
+    check_text(&r.canvas, 14, 160, b"UART BYTES", PAPER);
+    assert_eq!(render(&mut r, &room()).1, FRAME);
   }
 
   #[test]

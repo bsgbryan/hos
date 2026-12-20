@@ -18,6 +18,21 @@ The [headless ECS](src/ecs.rs) runs explicitly requested simulation ticks on cor
 
 `make graphics` opens a QEMU window for the same simulation. Use **the terminal**, not the display window, for the keys above. Add `BSP=rpi4` for Pi 4. The gold pause bars turn into a green play arrow when running. Walls follow the collision map; gravel and grass are walkable. The [native software renderer](src/graphics.rs) uses [Kenney](https://www.kenney.nl/)'s Micro Roguelike 1.4 sprites (CC0). `make graphics_image` builds without launching QEMU. `make test_graphics` checks the actual display headlessly and leaves `target/graphics/<BSP>/screen.ppm` for inspection.
 
+## Play the village desktop
+
+Run `make desktop` for Pi 3 or `make desktop BSP=rpi4` for Pi 4. Type in the **launching terminal**. Start at the Library. Use `wasd` to walk between doors, `e` to enter and `q` to return to the same door without rebooting.
+
+| Door | What happens inside |
+| --- | --- |
+| Top left: Library | Browse the shared disk read-only. Press `eeee` to read the demo book. |
+| Top right: Workshop | Manage files and edit text. `q` stays literal in names and drafts. Finish or cancel prompts first; save with Ctrl-S or discard with Esc then `Y`. |
+| Bottom left: Arcade | Press `g` to play or resume. Returning home pauses the game and clears queued movement. `k` saves and `l` loads `/quest`, reserved from Workshop changes. |
+| Bottom right: Observatory | Inspect online cores, uptime, timer frequency, 64 KiB frame usage and UART activity. Press `r` to sample again. There is no polling timer. |
+
+Try `de`, type `fNote` then Enter, and press `eei` to write. After Ctrl-S, `qae` takes you to the Library to read the result. The desktop writes to `saves/<BSP>/village.img`, created only when absent. Back it up with QEMU stopped. Do not swap media or share a writable image. The first 128 sectors hold HOSFS; a marker in sector 128 identifies the village disk for Arcade saves. The desktop never formats failed mounts. The standalone `make explorer`, `make workshop` and `make adventure` targets retain their own media and controls.
+
+The applications are linked into one kernel, not isolated processes. One console task routes input and waits for pending storage operations and unmounts before handing off the disk. The renderer shares one 256×208 canvas and writes at most 2,304 physical pixels per turn. `make desktop_image` builds `target/desktop/<BSP>/kernel8.img` with the Kenney CC0 notice and does not create a disk. `make test_desktop` exercises the real QEMU display, serial input and disposable disks. Physical board validation remains pending.
+
 ## Explore HOSFS as a library
 
 Run `make explorer` for Pi 3 or `make explorer BSP=rpi4` for Pi 4. Type in the launching **terminal**, not the QEMU window. Press `eeee` from the starting room to enter `Guides` and read `Book.txt`, *A Lantern for the Index*.
@@ -118,7 +133,7 @@ Run `make test_licensing` in a Git checkout with Python 3.11+ to check [reviewed
 
 # Credit
 
-Thank you to **[Kenney](https://www.kenney.nl/)** for [Micro Roguelike 1.4](assets/kenney_micro-roguelike/License.txt), the CC0 art used in the graphical simulation, adventure and library. See [asset provenance](THIRD_PARTY.md#micro-roguelike-artwork).
+Thank you to **[Kenney](https://www.kenney.nl/)** for [Micro Roguelike 1.4](assets/kenney_micro-roguelike/License.txt), the CC0 art used in the graphical simulation, adventure, library, workshop and village desktop. See [asset provenance](THIRD_PARTY.md#micro-roguelike-artwork).
 
 Thank you to **Andre Richter**, the **Rust Raspberry Pi OS Tutorials contributors**, and **RusPiRo**. Their work helped Bryan Maynard get HOS running on Raspberry Pi. Building our own implementations does not erase that history. See [people, source origins and license notices](THIRD_PARTY.md).
 

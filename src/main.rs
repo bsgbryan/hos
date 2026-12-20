@@ -30,6 +30,7 @@ pub mod memory;
 mod panic_wait;
 mod print;
 mod runtime;
+pub mod sim;
 pub mod smp;
 mod synchronization;
 pub mod time;

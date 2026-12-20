@@ -7,6 +7,10 @@ pub(crate) mod completion;
 #[cfg(feature = "channel_test")]
 mod channel_test;
 mod echo;
+#[cfg(feature = "simulation")]
+mod simulation;
+#[cfg(feature = "sim_test")]
+mod sim_test;
 #[cfg(feature = "ecs_test")]
 mod ecs_test;
 #[cfg(feature = "block_test")]
@@ -66,6 +70,11 @@ impl Clock for TimeManager {
 
 fn dispatch<const N: usize>(scheduler: &mut Scheduler<'_, TimeManager, N>) {
   if let Err((id, error)) = scheduler.round(&Local) {
+    #[cfg(feature = "simulation")]
+    if id == 0 {
+      simulation::alarm_failed();
+      return;
+    }
     if id == IO_TASK {
       crate::io::alarm_failed();
       return;
@@ -76,8 +85,14 @@ fn dispatch<const N: usize>(scheduler: &mut Scheduler<'_, TimeManager, N>) {
 
 pub fn run(uart: &'static dyn All) -> ! {
   let clock = time_manager();
+  #[cfg(not(feature = "simulation"))]
   let mut state = echo::Echo::default();
+  #[cfg(not(feature = "simulation"))]
   let mut echo = || state.step(|| uart.try_read_char(), crate::io::echo);
+  #[cfg(feature = "simulation")]
+  let mut simulation_stores = crate::sim::Stores::default();
+  #[cfg(feature = "simulation")]
+  let mut echo = simulation::task(uart, &mut simulation_stores);
   let mut io = crate::io::task();
   let mut block = crate::block::task();
   let mut fs = crate::fs::task();
@@ -113,6 +128,8 @@ pub fn run(uart: &'static dyn All) -> ! {
       Task::new(budget, &mut fs),
       Task::new(budget, &mut ecs),
     ]);
+    #[cfg(feature = "simulation")]
+    crate::info!("Simulation: g play, p pause, r reset, wasd move, ? status");
     crate::info!("HOS ready: UART echo");
     loop { dispatch(&mut scheduler); }
   }

@@ -42,7 +42,8 @@ class BoardSelection(unittest.TestCase):
                              'bsp_rpi3', 'bsp_rpi4')
 
     def test_service_images_have_no_unexpected_diagnostics(self):
-        for board, feature in itertools.product(('bsp_rpi3', 'bsp_rpi4'), ('io_test', 'block_test', 'fs_test', 'ecs_test')):
+        features = ('io_test', 'block_test', 'fs_test', 'ecs_test', 'simulation', 'sim_test')
+        for board, feature in itertools.product(('bsp_rpi3', 'bsp_rpi4'), features):
             with self.subTest(board=board, feature=feature):
                 result = check_kernel(board, feature)
                 self.assertEqual(result.returncode, 0, result.stderr + result.stdout)

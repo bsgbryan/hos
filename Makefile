@@ -79,7 +79,7 @@ nm: kernel
 	$(NM_BINARY) --demangle --print-size --numeric-sort target/$(elf)
 
 host := unit register_io descriptors status controls
-boots := test_exceptions test_timers test_scheduler test_memory test_smp test_channels test_io test_block test_fs test_ecs
+boots := test_exceptions test_timers test_scheduler test_memory test_smp test_channels test_io test_block test_fs test_ecs test_sim
 .PHONY: test test_tools test_unit test_diagnostics test_boot $(boots) $(host)
 test: test_tools test_unit test_diagnostics test_boot $(boots) test_entry
 
@@ -116,8 +116,18 @@ test_io: scenario := io
 test_block: scenario := block
 test_fs: scenario := fs
 test_ecs: scenario := ecs
+test_sim: scenario := sim
+test_sim: boot := python3 tests/sim_boot.py $(QEMU_BINARY) $(machine)
+test_sim: mode :=
 test_fs: boot := python3 tests/fs_boot.py $(QEMU_BINARY) $(machine)
 test_fs: mode :=
+
+.PHONY: sim
+sim:
+	$(build) --target-dir target/simulation/$(BSP) --features simulation
+	$(image) target/simulation/$(BSP)/$(elf) target/simulation/$(BSP)/kernel8.img
+	$(QEMU_BINARY) -M $(machine) -serial stdio -display none -kernel target/simulation/$(BSP)/kernel8.img
+
 test_exceptions: mode := faults
 mode = $(patsubst test_%,%,$@)
 out = target/$(scenario)-test/$(BSP)

@@ -14,6 +14,8 @@ HOS runs a cooperative, tickless scheduler on core 0 and three independently sle
 
 The [headless ECS](src/ecs.rs) runs explicitly requested simulation ticks on core 0. `make test_ecs` exercises ordered systems, deferred changes and worker submissions. Normal boot starts with an empty world and no periodic wakeups. There is no renderer or playable interface yet.
 
+`make sim` runs the [headless simulation](src/sim.rs) in QEMU. Use `g` to start/resume, `wasd` to queue one movement per key, `p` to pause and clear input, `r` to reset, and `?` for tick, position (256 units per tile) and rejected input count. The simulation runs at 50 Hz, starts stopped and records up to 512 ticks. The normal image still just echoes UART. `make test_sim` checks timed movement, replay and HOSFS save/restore on a disposable SD image; interactive mode does not touch storage.
+
 # Documentation
 
 ## Kernel

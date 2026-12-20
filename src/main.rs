@@ -22,6 +22,7 @@ mod console;
 mod cpu;
 mod driver;
 mod exception;
+pub mod fs;
 mod interrupt;
 pub mod io;
 pub mod memory;

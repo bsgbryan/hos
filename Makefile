@@ -79,7 +79,7 @@ nm: kernel
 	$(NM_BINARY) --demangle --print-size --numeric-sort target/$(elf)
 
 host := unit register_io descriptors status controls
-boots := test_exceptions test_timers test_scheduler test_memory test_smp test_channels test_io test_block
+boots := test_exceptions test_timers test_scheduler test_memory test_smp test_channels test_io test_block test_fs
 .PHONY: test test_tools test_unit test_diagnostics test_boot $(boots) $(host)
 test: test_tools test_unit test_diagnostics test_boot $(boots) test_entry
 
@@ -113,6 +113,9 @@ test_smp: scenario := smp
 test_channels: scenario := channel
 test_io: scenario := io
 test_block: scenario := block
+test_fs: scenario := fs
+test_fs: boot := python3 tests/fs_boot.py $(QEMU_BINARY) $(machine)
+test_fs: mode :=
 test_exceptions: mode := faults
 mode = $(patsubst test_%,%,$@)
 out = target/$(scenario)-test/$(BSP)

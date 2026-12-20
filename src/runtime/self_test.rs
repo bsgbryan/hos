@@ -8,7 +8,8 @@ use core::time::Duration;
 
 pub(super) fn run(
   echo: &mut dyn FnMut() -> Step, completions: &mut dyn FnMut() -> Step,
-  io: &mut dyn FnMut() -> Step, block: &mut dyn FnMut() -> Step, budget: u64,
+  io: &mut dyn FnMut() -> Step, block: &mut dyn FnMut() -> Step,
+  fs: &mut dyn FnMut() -> Step, budget: u64,
 ) -> ! {
   let clock = time_manager();
   let at = clock.deadline_after(Duration::from_millis(250)).unwrap();
@@ -38,14 +39,15 @@ pub(super) fn run(
     Task::new(budget, completions),
     Task::new(budget, io),
     Task::new(budget, block),
+    Task::new(budget, fs),
     Task::new(1, &mut first), // Deliberately exceed this budget with a log message.
     Task::new(budget, &mut second),
   ]);
-  READY.publish(0b110000);
-  while scheduler.tasks[4].stats.runs < 3 { dispatch(&mut scheduler); }
-  let stats = &scheduler.tasks[4].stats;
+  READY.publish(0b1100000);
+  while scheduler.tasks[5].stats.runs < 3 { dispatch(&mut scheduler); }
+  let stats = &scheduler.tasks[5].stats;
   assert!(stats.overruns > 0 && stats.total_ticks >= stats.max_ticks);
-  assert_eq!(scheduler.tasks[5].stats.runs, 2);
+  assert_eq!(scheduler.tasks[6].stats.runs, 2);
   assert!(scheduler.tasks[0].stats.runs > 0);
   info!("Scheduler: tied wakeups, UART and overrun accounting verified");
   info!("HOS ready: UART echo");

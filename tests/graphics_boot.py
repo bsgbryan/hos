@@ -3,11 +3,11 @@
 
 import hashlib
 import json
-from pathlib import Path
 import socket
 import subprocess
 import sys
 import time
+from pathlib import Path
 
 ART = (Path(__file__).resolve().parents[1] / 'src/kenney.bin').read_bytes()
 RGB = [ART[i:i+3] if ART[i+3] else None for i in range(10240, len(ART), 4)]
@@ -20,8 +20,9 @@ def world(px, py):
 
     def stamp(x, y, tile):
         for i, index in enumerate(ART[64*tile:64*tile+64]):
-            if RGB[index]:
-                pixels[(y + i//8)*256 + x + i%8] = RGB[index]
+            color = RGB[index]
+            if color is not None:
+                pixels[(y + i//8)*256 + x + i%8] = color
 
     for i in range(32 * 24):
         y, x = divmod(i, 32)
@@ -46,6 +47,10 @@ def main(qemu, machine, kernel):
         server.close()
         client.settimeout(4)
         try:
+            serial = vm.stdin
+            if serial is None:
+                raise RuntimeError('missing QEMU serial input pipe')
+
             def qmp(name, **args):
                 client.sendall(json.dumps({'execute': name, 'arguments': args}).encode() + b'\n')
                 while True:
@@ -56,8 +61,8 @@ def main(qemu, machine, kernel):
                         return
 
             def send(keys):
-                vm.stdin.write(keys)
-                vm.stdin.flush()
+                serial.write(keys)
+                serial.flush()
 
             def check(x, y, playing=False):
                 expected = world(x, y)

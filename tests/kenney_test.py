@@ -1,7 +1,6 @@
 # SPDX-License-Identifier: MIT OR Apache-2.0
 """Run with python3 -B tests/kenney_test.py; no installed packages required."""
 
-from pathlib import Path
 import shutil
 import struct
 import subprocess
@@ -10,10 +9,11 @@ import tempfile
 import time
 import unittest
 import zlib
+from pathlib import Path
 
-ROOT = Path(__file__).resolve().parents[1]
-sys.path.insert(0, str(ROOT / 'tools'))
-import kenney
+# Direct script execution puts tests/, not the repository root, on sys.path.
+sys.path.insert(0, str(Path(__file__).resolve().parents[1]))
+from tools import kenney
 
 
 def chunk(kind, data=b''):
@@ -117,7 +117,7 @@ class Malformed(unittest.TestCase):
             header = bytearray(HEADER)
             header[offset] ^= 1
             with self.subTest(offset=offset), self.assertRaisesRegex(ValueError, '128x80'):
-                kenney.convert(SIG + chunk(b'IHDR', header) + PLTE + IDAT + END)
+                kenney.convert(SIG + chunk(b'IHDR', bytes(header)) + PLTE + IDAT + END)
 
     def test_structure(self):
         prefix = SIG + IHDR
@@ -170,15 +170,15 @@ class CommandLine(unittest.TestCase):
         with tempfile.TemporaryDirectory() as directory:
             root = Path(directory)
             script = root / 'tools/kenney.py'
-            source = root / kenney.SOURCE.relative_to(ROOT)
+            source = root / kenney.SOURCE.relative_to(kenney.ROOT)
             output = root / 'src/kenney.bin'
             for path in (script, source, output):
                 path.parent.mkdir(parents=True)
-            shutil.copyfile(kenney.__file__, script)
+            shutil.copyfile(kenney.ROOT / 'tools/kenney.py', script)
 
             def run(*args, error=None):
                 result = subprocess.run([sys.executable, '-B', script, *args], cwd=script.parent,
-                                        capture_output=True, text=True, timeout=10)
+                                        capture_output=True, text=True, timeout=10, check=False)
                 self.assertEqual(result.returncode, int(error is not None), result.stderr)
                 self.assertEqual(result.stdout, '')
                 self.assertEqual(len(result.stderr.splitlines()), int(error is not None))

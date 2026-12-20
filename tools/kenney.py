@@ -1,4 +1,4 @@
-#!/usr/bin/env python3
+
 # SPDX-License-Identifier: MIT OR Apache-2.0
 """Pack Kenney's Micro Roguelike 1.4 (CC0) for HOS, preserving PNG indices.
 
@@ -7,10 +7,9 @@ Layout: 160 row-major 8x8 tiles, then 256 straight RGBA entries.
 """
 
 import argparse
-from pathlib import Path
 import struct
-
 import zlib
+from pathlib import Path
 
 ROOT = Path(__file__).resolve().parents[1]
 SOURCE = ROOT / 'assets/kenney_micro-roguelike/Tilemap/colored_tilemap_packed.png'

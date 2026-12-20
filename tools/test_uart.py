@@ -1,9 +1,7 @@
 # SPDX-License-Identifier: MIT OR Apache-2.0
 """Native Make and UART checks. No board, USB adapter or Python packages required."""
 
-from contextlib import nullcontext
 import os
-from pathlib import Path
 import select
 import struct
 import subprocess
@@ -12,6 +10,8 @@ import tempfile
 import termios
 import time
 import unittest
+from contextlib import nullcontext
+from pathlib import Path
 from unittest.mock import patch
 
 import uart
@@ -52,10 +52,14 @@ class Tools(unittest.TestCase):
                                      stderr=subprocess.PIPE)
         self.addCleanup(self.proc.__exit__, None, None, None)
         self.addCleanup(self.proc.kill)
+        stderr = self.proc.stderr
+        if stderr is None:
+            self.fail('missing UART diagnostic pipe')
+        self.stderr = stderr
         return master, keyboard
 
     def status(self, message):
-        self.assertEqual(read_exact(self.proc.stderr.fileno(), len(message)), message)
+        self.assertEqual(read_exact(self.stderr.fileno(), len(message)), message)
 
     def assert_restored(self):
         actual = termios.tcgetattr(self.console)
@@ -117,7 +121,7 @@ class Tools(unittest.TestCase):
         self.assertEqual(read_exact(board, 3), b'\x00\xff\r')
         self.assertEqual(self.proc.wait(3), 0)
         self.assert_restored()
-        self.assertEqual(self.proc.stderr.read(), b'')
+        self.assertEqual(self.stderr.read(), b'')
 
     def test_miniterm_restores_on_signal(self):
         board, keyboard = self.start()
@@ -136,7 +140,7 @@ class Tools(unittest.TestCase):
         self.assertEqual(read_exact(board, 4), b'\x05\0\0\0')
         os.write(board, b'NO')
         self.assertNotEqual(self.proc.wait(3), 0)
-        self.assertEqual(self.proc.stderr.read(), b'uart: expected OK after image size\n')
+        self.assertEqual(self.stderr.read(), b'uart: expected OK after image size\n')
         self.assertFalse(select.select([board], [], [], 0)[0])
 
     def test_timeout(self):
@@ -165,7 +169,7 @@ class Tools(unittest.TestCase):
             self.assertNotRegex(result.stdout, 'docker|ruby|rustfilt')
 
     def test_invalid_board(self):
-        result = subprocess.run(['make', '-n', 'BSP=bad'], capture_output=True, text=True, timeout=5)
+        result = subprocess.run(['make', '-n', 'BSP=bad'], capture_output=True, text=True, timeout=5, check=False)
         self.assertNotEqual(result.returncode, 0)
         self.assertEqual(result.stdout, '')
         self.assertIn('BSP must be rpi3 or rpi4', result.stderr)

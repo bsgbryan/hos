@@ -194,6 +194,8 @@ with tempfile.TemporaryDirectory() as trace_dir, subprocess.Popen(
         trace = (Path(trace_dir) / 'qemu.log').read_bytes()
         if not re.search(rb'\bwfi\b', trace):
             raise RuntimeError('No WFI in the executed instruction blocks')
+        if mode in ('smp', 'channels') and not re.search(rb'\bdsb\s+sy\b', trace):
+            raise RuntimeError('Missing full-system barrier in multicore trace')
         irqs = trace.count(b'[IRQ] on CPU 0')
         for core in (1, 2, 3):
             count = trace.count(f'[IRQ] on CPU {core}'.encode())

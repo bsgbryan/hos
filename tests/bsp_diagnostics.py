@@ -49,6 +49,15 @@ class BoardSelection(unittest.TestCase):
                             and event['message']['level'] in ('warning', 'error')]
                 self.assertEqual(messages, [])
 
+    def test_kernel_dependency_budget(self):
+        for board in ('bsp_rpi3', 'bsp_rpi4'):
+            result = subprocess.run(['cargo', 'metadata', '--offline', '--locked', '--format-version', '1',
+                                     '--features', board, '--filter-platform', 'aarch64-unknown-none-softfloat'],
+                                    cwd=Path(__file__).resolve().parents[1], capture_output=True,
+                                    text=True, timeout=30, check=True)
+            self.assertEqual(result.stderr, '')
+            self.assertEqual([pkg['name'] for pkg in json.loads(result.stdout)['packages']], ['hos'])
+
     def test_each_board_alone(self):
         for board in ('bsp_rpi3', 'bsp_rpi4'):
             with self.subTest(board=board):

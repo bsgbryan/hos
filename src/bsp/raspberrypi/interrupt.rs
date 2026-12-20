@@ -18,7 +18,7 @@ impl Registers for Mmio {
   // Only constructed here, for the aligned controller registers in the BSP device mapping.
   fn read(&self, addr: usize) -> u32 { unsafe { (addr as *const u32).read_volatile() } }
   fn write(&self, addr: usize, value: u32) { unsafe { (addr as *mut u32).write_volatile(value) } }
-  fn sync(&self) { aarch64_cpu::asm::barrier::dsb(aarch64_cpu::asm::barrier::SY); }
+  fn sync(&self) { crate::cpu::complete_accesses(); }
 }
 
 #[cfg(all(not(test), feature = "bsp_rpi3"))]

@@ -12,6 +12,8 @@ mod arch_cpu;
 mod boot;
 
 pub use arch_cpu::{
+  complete_accesses,
+  wait_for_event,
   nop,
   wait_forever,
 };

@@ -42,7 +42,7 @@ pub(crate) extern "C" fn worker_entry(core: usize) -> ! {
   exception::handling_init();
   // SAFETY: the firmware release follows final table population and DSB.
   if unsafe { mmu::enable_worker_mmu() }.is_err() { crate::cpu::wait_forever(); }
-  while online_mask() & 1 == 0 { aarch64_cpu::asm::wfe(); }
+  while online_mask() & 1 == 0 { crate::cpu::wait_for_event(); }
   assert_eq!(current_core(), core);
   assert!(exception::current_privilege_level().0 == exception::PrivilegeLevel::Kernel);
   let top = bsp::memory::worker_base() + core * 2 * PAGE;

@@ -4,133 +4,81 @@
 // Copyright (c) 2025 Bryan Maynard <bsgbryan@gmail.com>
 // Modified for HOS; based on Rust Raspberry Pi OS Tutorials.
 
-//! OS driver support
+//! Fixed boot plan. Freeze before touching hardware: a failed step may have
+//! irreversible side effects, so neither partial retries nor late joins are safe.
 
-use crate::{
-  info,
-  synchronization::{
-    interface::Mutex,
-    BootLock,
-  },
-};
-
-const NUM_DRIVERS: usize = 5;
-
-struct DriverManagerInner {
-  next_index: usize,
-  descriptors: [Option<DeviceDriverDescriptor>; NUM_DRIVERS],
-}
+use crate::{info, synchronization::{BootLock, interface::Mutex}};
 
 pub mod interface {
-  /// Driver interface
   pub trait DeviceDriver {
-    /// Returns a string identifying driver
     fn compatible(&self) -> &'static str;
-  
-    /// Called by the kernel to initialize the device
-    unsafe fn init(&self) -> Result<(), &'static str> {
-      Ok(())
-    }
+    /// # Safety
+    /// Boot core only, once, with device mappings live and IRQs masked.
+    unsafe fn init(&self) -> Result<(), &'static str>;
   }
 }
 
-/// Optional callback invoked after device is successfully iniitalized
-pub type DeviceDriverPostInitCallback = unsafe fn() -> Result<(), &'static str>;
+type Hook = unsafe fn() -> Result<(), &'static str>;
 
-/// Describes a device driver
-#[derive(Copy, Clone)]
+#[derive(Clone, Copy)]
 pub struct DeviceDriverDescriptor {
-  device_driver: &'static (dyn interface::DeviceDriver + Sync),
-  post_init_callback: Option<DeviceDriverPostInitCallback>,
-}
-
-/// Managed all device drivers
-pub struct DriverManager {
-  inner: BootLock<DriverManagerInner>,
-}
-
-static DRIVER_MANAGER: DriverManager = DriverManager::new();
-
-impl DriverManagerInner {
-  /// Creates an instance
-  pub const fn new() -> Self {
-    Self {
-      next_index: 0,
-      descriptors: [None; NUM_DRIVERS],
-    }
-  }
+  device: &'static (dyn interface::DeviceDriver + Sync),
+  after: Option<Hook>,
 }
 
 impl DeviceDriverDescriptor {
-  /// Creates an instance
-  pub fn new(
-    device_driver: &'static (dyn interface::DeviceDriver + Sync),
-    post_init_callback: Option<DeviceDriverPostInitCallback>,
-  ) -> Self {
-    Self {
-      device_driver,
-      post_init_callback,
-    }
+  pub const fn new(device: &'static (dyn interface::DeviceDriver + Sync), after: Option<Hook>) -> Self {
+    Self { device, after }
   }
 }
 
-/// Return a reference to the global driver manager
+type Steps = [Option<DeviceDriverDescriptor>; 5];
+struct Plan {
+  steps: Steps,
+  frozen: bool,
+}
+
+pub struct DriverManager(BootLock<Plan>);
+
 pub fn driver_manager() -> &'static DriverManager {
-  &DRIVER_MANAGER
+  static BOOT: DriverManager = DriverManager::new();
+  &BOOT
 }
 
 impl DriverManager {
-  /// Create an instance
   pub const fn new() -> Self {
-    Self {
-      inner: BootLock::new(DriverManagerInner::new()),
-    }
+    Self(BootLock::new(Plan { steps: [None; 5], frozen: false }))
   }
 
-  pub fn register_driver(&self, descriptor: DeviceDriverDescriptor) {
-    self.inner.lock(|i| {
-      i.descriptors[i.next_index] = Some(descriptor);
-      i.next_index += 1;
-    })
-  }
-
-  fn for_each_descriptor(&self, f: impl FnMut(&DeviceDriverDescriptor)) {
-    self.inner.lock(|i| {
-      i.
-        descriptors.
-        iter().
-        filter_map(|x| x.as_ref()).
-        for_each(f)
-    })
-  }
-
-  /// Fully initialize all drivers
-  /// 
-  /// # Safety
-  /// 
-  /// - During init, drivers might to things with system-wide impact
-  pub fn init_drivers(&self) {
-    self.for_each_descriptor(|d| {
-      // 1. Initialize the driver
-      if let Err(e) = unsafe { d.device_driver.init() } {
-        panic!("Error initializing {} driver: {}", d.device_driver.compatible(), e);
-      }
-
-      // 2. Invoke the optional post-init callback.
-      if let Some(cb) = &d.post_init_callback
-        && let Err(e) = unsafe { cb() }
-      {
-        panic!("Error during {} driver post-init callback: {}", d.device_driver.compatible(), e);
-      }
+  pub fn register_driver(&self, step: DeviceDriverDescriptor) {
+    self.0.lock(|plan| {
+      assert!(!plan.frozen, "driver plan already started");
+      let slot = plan.steps.iter_mut().find(|slot| slot.is_none()).expect("driver plan full");
+      *slot = Some(step);
     });
   }
 
+  pub fn init_drivers(&self) {
+    let steps = self.0.lock(|plan| {
+      assert!(!plan.frozen, "driver plan already started");
+      plan.frozen = true;
+      plan.steps
+    });
+    // Never hold a registry borrow across hardware, callbacks or diagnostics.
+    for step in steps.into_iter().flatten() {
+      let name = step.device.compatible();
+      // SAFETY: kernel_init runs the frozen BSP plan before IRQs or workers.
+      unsafe { step.device.init() }.unwrap_or_else(|e| panic!("Error initializing {name} driver: {e}"));
+      if let Some(after) = step.after {
+        unsafe { after() }.unwrap_or_else(|e| panic!("Error during {name} driver post-init callback: {e}"));
+      }
+    }
+  }
+
   pub fn enumerate(&self) {
-    let mut i: usize = 1;
-  
-      self.for_each_descriptor(|d| {
-        info!("\t{}: {}", i, d.device_driver.compatible());
-        i += 1;
-      });
+    let steps = self.0.lock(|plan| plan.steps);
+    for (index, step) in steps.into_iter().flatten().enumerate() {
+      info!("\t{}: {}", index + 1, step.device.compatible());
+    }
   }
 }

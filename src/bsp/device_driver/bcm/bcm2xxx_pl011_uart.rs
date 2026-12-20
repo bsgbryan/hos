@@ -4,24 +4,20 @@
 // Copyright (c) 2025 Bryan Maynard <bsgbryan@gmail.com>
 // Modified for HOS; based on Rust Raspberry Pi OS Tutorials.
 
-//! PL011 UART driver
-
-use core::fmt;
+//! HOS core-0 serial endpoint. Arm PrimeCell UART (PL011) TRM, DDI 0183G,
+//! ch. 2 (baud generation and interrupts), ch. 3 (UART register descriptions,
+//! programming UARTCR and the combined UARTLCR_H/IBRD/FBRD latch).
+//! BCM2711 ARM Peripherals §11: UART0 is the header's PL011, not the mini UART.
 
 use crate::{
-  bsp::device_driver::{common::Mmio, uart_rx::{RxQueue, RX_INTERRUPTS}, uart_tx},
+  bsp::device_driver::{common::Mmio, uart_rx::{RxQueue, RX_INTERRUPTS}, uart_tx::{self, Registers as _}},
+  console::interface::All,
+  driver::interface::DeviceDriver,
   exception::asynchronous::Local,
   interrupt::LocalIrq,
-  console,
-  cpu,
-  driver,
-  synchronization::{
-    BootLock,
-    self,
-  },
+  synchronization::{BootLock, interface::Mutex},
 };
 
-// Arm PrimeCell UART (PL011), DDI 0183, chapter 3: register summary.
 const DR: usize = 0x00;
 const FR: usize = 0x18;
 const IBRD: usize = 0x24;
@@ -51,53 +47,66 @@ impl uart_tx::Registers for Registers {
   fn clear(&self, bits: u32) { self.0.write::<ICR>(bits); }
 }
 
+// Round the entire divisor in units of 1/64, so fraction carry is automatic.
+// UARTCLK / (16 * baud) * 64. Reject a divisor outside the PL011 range.
+const fn divisor(clock: u32, baud: u32) -> u32 {
+  assert!(baud != 0, "zero PL011 baud");
+  let scaled = (4 * clock as u64 + baud as u64 / 2) / baud as u64;
+  assert!(scaled >= 64 && scaled <= 65535 * 64, "PL011 divisor out of range");
+  scaled as u32
+}
+
+impl Registers {
+  fn start(&self) {
+    // HOS firmware contract: UARTCLK is 48 MHz. Actual rate: ~923077 baud.
+    const RATE: u32 = divisor(48_000_000, 921_600);
+    self.set_mask(0);
+    // Drain firmware output before disabling: BUSY includes queued bytes,
+    // which could otherwise remain stranded while the transmitter is off.
+    while self.0.read::<FR>() & BUSY != 0 { crate::cpu::nop(); }
+    self.0.write::<CR>(0);
+    self.0.write::<LCR_H>(0); // clear FEN to flush inherited FIFO state
+    self.clear(CLEAR_ALL);
+    self.0.write::<IBRD>(RATE >> 6);
+    self.0.write::<FBRD>(RATE & 63);
+    self.0.write::<LCR_H>(FIFO_8N1); // commit both halves before UARTEN
+    self.0.write::<CR>(UART_TX_RX);
+  }
+
+  fn receive(&self) -> Option<u8> {
+    if self.0.read::<FR>() & RXFE != 0 { return None; }
+    // UARTDR[11:8] are error flags, not payload.
+    Some(self.0.read::<DR>() as u8)
+  }
+}
+
 pub struct PL011Uart {
   registers: Registers,
   rx: BootLock<RxQueue<256>>,
 }
 
+impl DeviceDriver for PL011Uart {
+  fn compatible(&self) -> &'static str { "BCM PL011 UART" }
+
+  unsafe fn init(&self) -> Result<(), &'static str> {
+    self.registers.start();
+    Ok(())
+  }
+}
+
 impl PL011Uart {
-  pub const COMPATIBLE: &'static str = "BCM PL011 UART";
-
   /// # Safety
-  /// The caller must provide the uniquely owned PL011 register block.
-  pub const unsafe fn new(mmio_start_addr: usize) -> Self {
-    Self {
-      registers: Registers(unsafe { Mmio::new(mmio_start_addr) }),
-      rx: BootLock::new(RxQueue::new()),
-    }
+  /// Supply a uniquely owned device mapping. Core 0 owns foreground I/O
+  /// and IRQ dispatch; local IRQ exclusion does not serialize other cores.
+  pub const unsafe fn new(base: usize) -> Self {
+    Self { registers: Registers(unsafe { Mmio::new(base) }), rx: BootLock::new(RxQueue::new()) }
   }
 
-  /// Set up baud rate and characteristics
-  /// 
-  /// This results in 8N1 and 921_600 baud
-  /// The calculation for the BRD is (we set the clocks to 48 MHz in config.txt): `(48_000_000 / 16) / 921_600 = 3.2552083`
-  /// This means `3` (the integer part) goes into `IBRD`
-  /// The `FBRD` calculation (according to the PL011 Technical Reference Manual) is: `INTEGER((0.2552083 * 64) + 0.5) = 16`
-  /// So the generated baud rate divisor is `3 + 16/64 = 3.25` - which results in a generated baud rate of `48_000_000 / (16 * 3.25) = 923_077`
-  fn configure(&self) {
-    let regs = &self.registers.0;
-    regs.write::<IMSC>(0);
-    self.flush();
-    regs.write::<CR>(0);
-    regs.write::<ICR>(CLEAR_ALL);
-
-    // LCR_H latches both divisor registers, so it must be written last.
-    regs.write::<IBRD>(3);
-    regs.write::<FBRD>(16);
-    regs.write::<LCR_H>(FIFO_8N1);
-    regs.write::<CR>(UART_TX_RX);
-  }
-
+  /// Boot only, before the interrupt controller is unmasked.
   pub fn enable_rx_irq(&self) {
-    let regs = &self.registers.0;
-    regs.write::<IFLS>(uart_tx::thresholds(regs.read::<IFLS>()));
-    regs.write::<IMSC>(regs.read::<IMSC>() | RX_INTERRUPTS);
-  }
-
-  fn try_read(&self) -> Option<u8> {
-    if self.registers.0.read::<FR>() & RXFE != 0 { return None; }
-    Some(self.registers.0.read::<DR>() as u8)
+    let port = &self.registers;
+    port.0.write::<IFLS>(uart_tx::thresholds(port.0.read::<IFLS>()));
+    port.set_mask(port.mask() | RX_INTERRUPTS);
   }
 
   pub(crate) fn try_tx(&self, byte: u8) -> bool {
@@ -116,59 +125,16 @@ impl PL011Uart {
   pub(crate) fn handle_irq(&self) -> (bool, bool) {
     uart_tx::service(&self.registers, |status| {
       self.rx.lock(|queue| {
-        queue.service(status, |pending| self.registers.0.write::<ICR>(pending), || self.try_read());
+        queue.service(status, |pending| self.registers.clear(pending), || self.registers.receive());
         !queue.is_empty()
       })
     })
   }
-
-  /// Block execution until the last buffered character has been physically put in the TX wire
-  fn flush(&self) {
-    // Spin until the busy bit is cleared
-    while self.registers.0.read::<FR>() & BUSY != 0 {
-      cpu::nop();
-    }
-  }
-
 }
 
-// TX belongs to foreground code. The IRQ only reads DR and never needs this writer.
-impl fmt::Write for &PL011Uart {
-  fn write_str(&mut self, s: &str) -> fmt::Result {
-    // Boot and panic diagnostics remain synchronous; scheduled echo never spins.
-    for c in s.chars() {
-      while !console::interface::Write::try_write_char(*self, c) { cpu::nop(); }
-    }
-    Ok(())
-  }
-}
+impl All for PL011Uart {
+  fn try_write_char(&self, c: char) -> bool { self.try_tx(c as u8) }
 
-use synchronization::interface::Mutex;
-
-impl driver::interface::DeviceDriver for PL011Uart {
-  fn compatible(&self) -> &'static str {
-    Self::COMPATIBLE
-  }
-
-  unsafe fn init(&self) -> Result<(), &'static str> {
-    self.configure();
-
-    Ok(())
-  }
-}
-
-impl console::interface::Write for PL011Uart {
-  fn try_write_char(&self, c: char) -> bool {
-    self.try_tx(c as u8)
-  }
-
-  fn write_fmt(&self, args: core::fmt::Arguments) -> fmt::Result {
-    let mut writer = self;
-    fmt::Write::write_fmt(&mut writer, args)
-  }
-}
-
-impl console::interface::Read for PL011Uart {
   fn try_read_char(&self) -> Option<char> {
     Local.with_masked(|| self.rx.lock(|queue| queue.pop()))
   }
@@ -176,10 +142,32 @@ impl console::interface::Read for PL011Uart {
   fn clear_rx(&self) {
     Local.with_masked(|| {
       self.rx.lock(|queue| queue.clear());
-      while self.try_read().is_some() {}
+      // Discard at most one maximum PL011 FIFO. Continuous input must not
+      // prevent boot from reaching IRQ enable; later arrivals belong to RX.
+      for _ in 0..32 {
+        if self.registers.receive().is_none() { break; }
+      }
     });
   }
 }
 
-impl console::interface::Statistics for PL011Uart {}
-impl console::interface::All for PL011Uart {}
+#[cfg(test)]
+mod tests {
+  use super::divisor;
+
+  #[test]
+  fn rate_rounds_across_integer_boundary_and_accepts_limits() {
+    assert_eq!(divisor(48_000_000, 921_600), 3 * 64 + 16);
+    assert_eq!(divisor(3199, 100), 128);
+    assert_eq!(divisor(16, 1), 64);
+    assert_eq!(divisor(16 * 65535, 1), 65535 * 64);
+  }
+
+  #[test]
+  #[should_panic(expected = "zero PL011 baud")]
+  fn rejects_zero_rate() { divisor(1, 0); }
+
+  #[test]
+  #[should_panic(expected = "PL011 divisor out of range")]
+  fn rejects_unrepresentable_rate() { divisor(u32::MAX, 1); }
+}

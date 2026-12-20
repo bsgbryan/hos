@@ -4,77 +4,44 @@
 // Copyright (c) 2025 Bryan Maynard <bsgbryan@gmail.com>
 // Modified for HOS; based on Rust Raspberry Pi OS Tutorials.
 
-//! Printing functions
+//! Synchronous boot and panic records. Keep the wire format shared by both
+//! boards and the serial boot harness (seconds and six microsecond digits).
 
-use crate::console;
 use core::fmt;
 
 #[doc(hidden)]
-pub fn _print(args: fmt::Arguments) {
-  console::console().write_fmt(args).unwrap();
+pub fn _print(args: fmt::Arguments<'_>) {
+  // A failing Display must not trigger a second panic while reporting one.
+  let _ = crate::console::console().write_fmt(args);
 }
 
-/// Print without a newline
+#[doc(hidden)]
+pub fn record(args: fmt::Arguments<'_>) {
+  let now = crate::time::time_manager().uptime();
+  _print(format_args!("[  {:>3}.{:06}] {}\n", now.as_secs(), now.subsec_micros(), args));
+}
+
+/// Write a diagnostic without a line terminator.
 #[macro_export]
 macro_rules! print {
-    ($($arg:tt)*) => {
-        $crate::print::_print(format_args!($($arg)*));
-    };
+  ($($args:tt)*) => { $crate::print::_print(format_args!($($args)*)) };
 }
 
-/// Print with a newline
+/// Write a diagnostic line without a timestamp.
 #[macro_export]
 macro_rules! println {
-    () => ($crate::print!("\n"));
-    ($($arg:tt)*) => ({
-      $crate::print::_print(format_args!("{}\n", format_args!($($arg)*)));
-    })
+  () => { $crate::print!("\n") };
+  ($($args:tt)+) => { $crate::print!("{}\n", format_args!($($args)+)) };
 }
 
-/// Prints an info message; with a newline
+/// Write a timestamped boot record.
 #[macro_export]
 macro_rules! info {
-    ($string:expr) => {
-        let timestamp = $crate::time::time_manager().uptime();
-
-        $crate::print::_print(format_args!(
-          concat!("[  {:>3}.{:06}] ", $string, "\n"),
-          timestamp.as_secs(),
-          timestamp.subsec_micros(),
-        ))
-    };
-    ($format_string:expr, $($arg:tt)*) => ({
-        let timestamp = $crate::time::time_manager().uptime();
-
-        $crate::print::_print(format_args!(
-          concat!("[  {:>3}.{:06}] ", $format_string, "\n"),
-          timestamp.as_secs(),
-          timestamp.subsec_micros(),
-          $($arg)*
-        ))
-    })
+  ($($args:tt)+) => { $crate::print::record(format_args!($($args)+)) };
 }
 
-/// Prints a warning message; with a newline
+/// Warnings share the same serial framing as informational records.
 #[macro_export]
 macro_rules! warn {
-    ($string:expr) => {
-        let timestamp = $crate::time::time_manager().uptime();
-
-        $crate::print::_print(format_args!(
-          concat!("[  {:>3}.{:06}] ", $string, "\n"),
-          timestamp.as_secs(),
-          timestamp.subsec_micros(),
-        ))
-    };
-    ($format_string:expr, $($arg:tt)*) => ({
-        let timestamp = $crate::time::time_manager().uptime();
-
-        $crate::print::_print(format_args!(
-          concat!("[  {:>3}.{:06}] ", $format_string, "\n"),
-          timestamp.as_secs(),
-          timestamp.subsec_micros(),
-          $($arg)*
-        ))
-    })
+  ($($args:tt)+) => { $crate::info!($($args)+) };
 }

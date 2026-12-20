@@ -14,7 +14,7 @@ use core::sync::atomic::{
 use crate::{
   bsp::device_driver,
   console,
-  driver as generic_driver,
+  driver::{driver_manager, DeviceDriverDescriptor},
   interrupt::InterruptController,
 };
 
@@ -57,51 +57,19 @@ impl Transmitter {
 
 static GPIO: device_driver::GPIO = unsafe { device_driver::GPIO::new(mmio::GPIO_START) };
 
-// This must only be called after a succesful UART driver init
-fn post_uart_init() -> Result<(), &'static str> {
-  console::register_console(&PL011_UART);
-  Ok(())
-}
+// The UART can be configured before the pins are routed, but is not a usable
+// console until both steps have completed. Keep boot enumeration in this order.
+pub(crate) static CONSOLE: console::Route = console::Route::new(&PL011_UART);
 
-// This must only be called after a successful GPIO driver init
-fn post_gpio_init() -> Result<(), &'static str> {
-  GPIO.map_pl011_uart();
-  Ok(())
-}
+fn publish() -> Result<(), &'static str> { CONSOLE.publish() }
 
-fn driver_uart() -> Result<(), &'static str> {
-  let uart_descriptor = generic_driver::DeviceDriverDescriptor::new(
-    &PL011_UART,
-    Some(post_uart_init),
-  );
-
-  generic_driver::driver_manager().register_driver(uart_descriptor);
-
-  Ok(())
-}
-
-fn driver_gpio() -> Result<(), &'static str> {
-  let gpio_descriptor = generic_driver::DeviceDriverDescriptor::new(
-    &GPIO,
-    Some(post_gpio_init),
-  );
-
-  generic_driver::driver_manager().register_driver(gpio_descriptor);
-
-  Ok(())
-}
-
+/// # Safety
+/// Only core 0 may install the boot plan, after mapping device memory.
 pub unsafe fn init() -> Result<(), &'static str> {
-  static INIT_DONE: AtomicBool = AtomicBool::new(false);
-
-  if INIT_DONE.load(Ordering::Relaxed) {
-    return Err("Already initialized");
-  }
-
-  driver_uart()?;
-  driver_gpio()?;
-
-  INIT_DONE.store(true, Ordering::Relaxed);
-
+  static INSTALLED: AtomicBool = AtomicBool::new(false);
+  if INSTALLED.swap(true, Ordering::Relaxed) { return Err("Already initialized"); }
+  let plan = driver_manager();
+  plan.register_driver(DeviceDriverDescriptor::new(&PL011_UART, None));
+  plan.register_driver(DeviceDriverDescriptor::new(&GPIO, Some(publish)));
   Ok(())
 }

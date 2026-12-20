@@ -4,62 +4,69 @@
 // Copyright (c) 2025 Bryan Maynard <bsgbryan@gmail.com>
 // Modified for HOS; based on Rust Raspberry Pi OS Tutorials.
 
-//! System console
+//! One immutable BSP endpoint. Panic output must not borrow a registry lock,
+//! allocate, or depend on the dispatcher or on interrupts being enabled.
 
-mod null_console;
-
-use crate::synchronization::{
-  BootLock,
-  self,
-};
+use core::{fmt, sync::atomic::{AtomicBool, Ordering}};
 
 pub mod interface {
-  use core::fmt;
-
-  /// Console write functions
-  pub trait Write {
-    /// Return false without consuming the character if the transmitter is full.
+  pub trait All: Sync {
+    fn try_read_char(&self) -> Option<char>;
+    fn clear_rx(&self);
     fn try_write_char(&self, c: char) -> bool;
 
-    /// Write a Rust format string
-    fn write_fmt(&self, args: fmt::Arguments) -> fmt::Result;
-
-    // Block until the last buffered character has been physically put on the TX wire
-    // fn flush(&self);
+    /// Synchronous diagnostics only. Runtime output uses the BSP transmitter.
+    fn write_fmt(&self, args: core::fmt::Arguments<'_>) -> core::fmt::Result {
+      core::fmt::write(&mut super::Diagnostic(self), args)
+    }
   }
-
-  /// Console read functions
-  pub trait Read {
-    /// Consume one queued character without waiting for input.
-    fn try_read_char(&self) -> Option<char> { None }
-
-    /// Clear the RX buffer
-    fn clear_rx(&self);
-  }
-
-  /// Super-fun console statistics!
-  pub trait Statistics {
-    // The number of characters written
-    // fn chars_written(&self) -> usize { 0 }
-
-    // Why is this here if it isn't used?
-    // This caused hours of frustration because rustc was throwing dead code warning - which this project treats like errors
-    // The number of character read
-    // fn chars_read(&self) -> usize { 0 }
-  }
-
-  pub trait All: Write + Read + Statistics {}
 }
 
-static CUR_CONSOLE: BootLock<&'static (dyn interface::All + Sync)> = BootLock::new(&null_console::NULL_CONSOLE);
+struct Diagnostic<'a, T: ?Sized>(&'a T);
 
-use synchronization::interface::Mutex;
-
-/// Register the console
-pub fn register_console(new_console: &'static (dyn interface::All + Sync)) {
-  CUR_CONSOLE.lock(|c| *c = new_console);
+impl<T: interface::All + ?Sized> fmt::Write for Diagnostic<'_, T> {
+  fn write_str(&mut self, text: &str) -> fmt::Result {
+    for c in text.chars() {
+      while !self.0.try_write_char(c) { crate::cpu::nop(); }
+    }
+    Ok(())
+  }
 }
 
-pub fn console() -> &'static dyn interface::All {
-  CUR_CONSOLE.lock(|c| *c)
+pub(crate) struct Route {
+  endpoint: &'static dyn interface::All,
+  ready: AtomicBool,
+}
+
+impl Route {
+  pub(crate) const fn new(endpoint: &'static dyn interface::All) -> Self {
+    Self { endpoint, ready: AtomicBool::new(false) }
+  }
+
+  pub(crate) fn publish(&self) -> Result<(), &'static str> {
+    self.ready.compare_exchange(false, true, Ordering::Release, Ordering::Relaxed)
+      .map(|_| ()).map_err(|_| "console already published")
+  }
+
+  fn current(&self) -> &'static dyn interface::All {
+    if self.ready.load(Ordering::Acquire) { self.endpoint } else { &Offline }
+  }
+}
+
+pub fn console() -> &'static dyn interface::All { crate::bsp::driver::CONSOLE.current() }
+
+// Copyright (c) 2022-2023 Andre Richter <andre.o.richter@gmail.com>
+// Copyright (c) 2025 Bryan Maynard <bsgbryan@gmail.com>
+// Modified for HOS; based on Rust Raspberry Pi OS Tutorials.
+
+// Before pin routing, discard even the format arguments: a Display
+// implementation could itself depend on a service that is not live yet.
+
+struct Offline;
+
+impl interface::All for Offline {
+  fn try_read_char(&self) -> Option<char> { None }
+  fn clear_rx(&self) {}
+  fn try_write_char(&self, _: char) -> bool { true }
+  fn write_fmt(&self, _: core::fmt::Arguments<'_>) -> core::fmt::Result { Ok(()) }
 }

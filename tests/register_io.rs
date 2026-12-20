@@ -11,7 +11,12 @@ pub mod device_driver {
   pub mod uart_tx;
   pub use crate::trace as common;
 }
-mod bsp { pub(crate) use crate::device_driver; }
+mod bsp {
+  pub(crate) use crate::device_driver;
+  pub mod driver {
+    pub static CONSOLE: crate::console::Route = crate::console::Route::new(&crate::Capture);
+  }
+}
 
 #[derive(Debug, PartialEq)]
 enum Event {
@@ -45,34 +50,26 @@ pub mod trace {
   }
 }
 
-// Single-threaded per fixture. Only the interfaces needed by these drivers.
-mod synchronization {
-  pub struct BootLock<T>(std::cell::RefCell<T>);
-  impl<T> BootLock<T> {
-    pub const fn new(value: T) -> Self { Self(std::cell::RefCell::new(value)) }
-  }
-  pub mod interface {
-    pub trait Mutex<T> { fn lock<R>(&self, f: impl FnOnce(&mut T) -> R) -> R; }
-  }
-  impl<T> interface::Mutex<T> for BootLock<T> {
-    fn lock<R>(&self, f: impl FnOnce(&mut T) -> R) -> R { f(&mut self.0.borrow_mut()) }
+#[path = "../src/synchronization.rs"]
+pub mod synchronization;
+#[path = "../src/driver.rs"]
+pub mod driver;
+#[path = "../src/console.rs"]
+pub mod console;
+#[path = "../src/print.rs"]
+pub mod print;
+
+struct Capture;
+static OUTPUT: std::sync::Mutex<String> = std::sync::Mutex::new(String::new());
+impl console::interface::All for Capture {
+  fn try_read_char(&self) -> Option<char> { Some('R') }
+  fn clear_rx(&self) {}
+  fn try_write_char(&self, c: char) -> bool {
+    OUTPUT.lock().unwrap().push(c);
+    true
   }
 }
-mod driver { pub mod interface {
-  pub trait DeviceDriver {
-    fn compatible(&self) -> &'static str;
-    unsafe fn init(&self) -> Result<(), &'static str> { Ok(()) }
-  }
-} }
-mod console { pub mod interface {
-  pub trait Write {
-    fn try_write_char(&self, c: char) -> bool;
-    fn write_fmt(&self, args: core::fmt::Arguments) -> core::fmt::Result;
-  }
-  pub trait Read { fn try_read_char(&self) -> Option<char>; fn clear_rx(&self); }
-  pub trait Statistics {}
-  pub trait All: Write + Read + Statistics {}
-} }
+
 mod interrupt { pub trait LocalIrq { fn with_masked<R>(&self, f: impl FnOnce() -> R) -> R; } }
 mod exception { pub mod asynchronous {
   pub struct Local;
@@ -81,11 +78,12 @@ mod exception { pub mod asynchronous {
   }
 } }
 mod cpu { pub fn nop() { panic!("unexpected blocking UART poll"); } }
-#[cfg(feature = "bsp_rpi3")]
 mod time {
   pub struct Clock;
   pub fn time_manager() -> Clock { Clock }
   impl Clock {
+    pub fn uptime(&self) -> core::time::Duration { core::time::Duration::from_micros(7_000_042) }
+    #[cfg(feature = "bsp_rpi3")]
     pub fn spin_for(&self, delay: core::time::Duration) {
       crate::trace::record(crate::Delay(delay.as_nanos() as u64));
     }
@@ -94,7 +92,7 @@ mod time {
 
 use device_driver::bcm::{GPIO, PL011Uart};
 use driver::interface::DeviceDriver;
-use console::interface::Read as _;
+use console::interface::All as _;
 
 #[test]
 fn word_access_at_both_edges_preserves_canaries() {
@@ -121,12 +119,13 @@ fn reject_wrapping_window_before_access() {
 
 #[test]
 fn gpio_alt0_and_board_specific_pull_sequence() {
-  for old in [0, u32::MAX, 0xa5a5_a5a5] {
+  for old in [0, u32::MAX, 0xa5a5_a5a5].into_iter().chain((0..32).map(|bit| 1 << bit)) {
     let mut words = [u32::MAX; 0xe8 / 4];
     words[1] = old;
+    words[0xe4 / 4] = !old;
     let gpio = unsafe { GPIO::new(words.as_mut_ptr() as usize) };
     assert_eq!(gpio.compatible(), "BCM GPIO");
-    gpio.map_pl011_uart();
+    unsafe { gpio.init().unwrap(); }
     let selected = (old & !0x3f000) | 0x24000;
     assert_eq!(words[1], selected);
     let mut expected = vec![Read(4), Write(4, selected)];
@@ -134,7 +133,11 @@ fn gpio_alt0_and_board_specific_pull_sequence() {
     expected.extend([Write(0x94, 0), Delay(1000), Write(0x98, 0xc000), Delay(1000),
                      Write(0x94, 0), Write(0x98, 0)]);
     #[cfg(feature = "bsp_rpi4")]
-    expected.push(Write(0xe4, 0x5000_0000));
+    {
+      let pulls = (!old & 0x0fff_ffff) | 0x5000_0000;
+      assert_eq!(words[0xe4 / 4], pulls);
+      expected.extend([Read(0xe4), Write(0xe4, pulls)]);
+    }
     assert_eq!(trace::take(), expected);
   }
 }
@@ -150,7 +153,7 @@ fn boot_latches_divisors_before_enabling_and_preserves_irq_fields() {
   let uart = unsafe { PL011Uart::new(window.as_ptr() as usize) };
   assert_eq!(uart.compatible(), "BCM PL011 UART");
   unsafe { uart.init().unwrap(); }
-  assert_eq!(trace::take(), [Write(0x38, 0), Read(0x18), Write(0x30, 0), Write(0x44, 0x7ff),
+  assert_eq!(trace::take(), [Write(0x38, 0), Read(0x18), Write(0x30, 0), Write(0x2c, 0), Write(0x44, 0x7ff),
     Write(0x24, 3), Write(0x28, 16), Write(0x2c, 0x70), Write(0x30, 0x301)]);
   words[0x38 / 4].set(0x220);
   uart.enable_rx_irq();
@@ -210,4 +213,79 @@ fn saturated_rx_and_tx_rearm_recover_without_losing_masks() {
     assert!(uart.try_tx(cycle as u8));
     assert_eq!(words[0].get(), cycle % 256);
   }
+}
+
+
+#[test]
+fn only_a_completed_plan_publishes_and_diagnostics_bypass_the_pump() {
+  use driver::{DeviceDriverDescriptor as Step, DriverManager};
+  struct Early;
+  impl std::fmt::Display for Early {
+    fn fmt(&self, _: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+      panic!("offline console evaluated Display")
+    }
+  }
+  struct Device(bool);
+  impl DeviceDriver for Device {
+    fn compatible(&self) -> &'static str { "test route" }
+    unsafe fn init(&self) -> Result<(), &'static str> {
+      assert_eq!(console::console().try_read_char(), None);
+      if self.0 { Ok(()) } else { Err("pin failure") }
+    }
+  }
+  fn publish() -> Result<(), &'static str> { bsp::driver::CONSOLE.publish() }
+  let broken = DriverManager::new();
+  broken.register_driver(Step::new(&Device(false), Some(publish)));
+  let error = std::panic::catch_unwind(std::panic::AssertUnwindSafe(|| broken.init_drivers())).unwrap_err();
+  assert_eq!(error.downcast_ref::<String>().unwrap(), "Error initializing test route driver: pin failure");
+  println!("{}", Early);
+  let plan = DriverManager::new();
+  plan.register_driver(Step::new(&Device(true), None));
+  plan.register_driver(Step::new(&Device(true), Some(publish)));
+  plan.init_drivers();
+  assert_eq!(publish(), Err("console already published"));
+  assert_eq!(console::console().try_read_char(), Some('R'));
+  info!("boot {}", 3);
+  warn!("warning");
+  println!("Kernel Panic!\n{}", 42);
+  assert_eq!(*OUTPUT.lock().unwrap(), "[    7.000042] boot 3\n[    7.000042] warning\nKernel Panic!\n42\n");
+}
+
+#[test]
+#[should_panic(expected = "driver plan already started")]
+fn hardware_steps_are_not_replayed() {
+  let plan = driver::DriverManager::new();
+  plan.init_drivers();
+  plan.init_drivers();
+}
+
+#[test]
+#[should_panic(expected = "driver plan full")]
+fn plan_exhaustion_reports_capacity_not_an_index_fault() {
+  struct Device;
+  impl DeviceDriver for Device {
+    fn compatible(&self) -> &'static str { "unused" }
+    unsafe fn init(&self) -> Result<(), &'static str> { panic!("premature init") }
+  }
+  let plan = driver::DriverManager::new();
+  for _ in 0..6 { plan.register_driver(driver::DeviceDriverDescriptor::new(&Device, None)); }
+}
+
+#[test]
+fn continuous_input_cannot_starve_boot_or_leak_stale_queue_data() {
+  let window = UartWindow::default();
+  let words = std::cell::Cell::as_slice_of_cells(&window);
+  let uart = unsafe { PL011Uart::new(window.as_ptr() as usize) };
+  words[16].set(0x10);
+  for byte in 0..=255 {
+    words[0].set(byte);
+    assert_eq!(uart.handle_irq(), (true, false));
+    assert_eq!(trace::take().len(), 65); // MIS + 32 FR/DR pairs
+    uart.clear_rx();
+    assert_eq!(trace::take().len(), 64); // one maximum FIFO, no extra poll
+    assert_eq!(uart.try_read_char(), None);
+  }
+  words[6].set(0x10);
+  uart.write_fmt(format_args!("{:02x}\n", 10)).unwrap();
+  assert_eq!(trace::take(), [Read(24), Write(0, 48), Read(24), Write(0, 97), Read(24), Write(0, 10)]);
 }

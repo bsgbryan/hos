@@ -658,9 +658,9 @@ mod tests {
     let start = std::time::Instant::now();
     for _ in 0..1000 {
       listing(&mut b, Refresh, &refs, 7);
-      for i in 0..30 {
+      for (i, name) in names.iter().enumerate() {
         assert_eq!(b.view().selected, i);
-        assert_eq!(b.view().entries[i].unwrap().name(), names[i]);
+        assert_eq!(b.view().entries[i].unwrap().name(), name);
         if i % 6 < 5 { b.input(Right); }
         else { for _ in 0..5 { b.input(Left); } b.input(Down); }
       }

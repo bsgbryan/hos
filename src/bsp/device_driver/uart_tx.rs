@@ -99,11 +99,9 @@ mod tests {
     fn set_mask(&self, mask: u32) {
       self.access();
       self.mask.set(mask);
-      if mask & TX != 0 {
-        if let Some(pending) = self.drain_on_enable.take() {
-          self.full.set(false);
-          if pending { self.raw.set(self.raw.get() | TX); }
-        }
+      if mask & TX != 0 && let Some(pending) = self.drain_on_enable.take() {
+        self.full.set(false);
+        if pending { self.raw.set(self.raw.get() | TX); }
       }
     }
     fn status(&self) -> u32 {
@@ -206,7 +204,7 @@ mod tests {
     let mut queue = RxQueue::<4>::new();
     regs.mask.set(RX_INTERRUPTS | TX);
     regs.raw.set(RX_TIMEOUT | TX);
-    let mut bytes = [b'a', b'b'].into_iter();
+    let mut bytes = b"ab".iter().copied();
     let ready = service(&regs, |status| {
       queue.service(status, |bits| regs.clear(bits), || bytes.next());
       !queue.is_empty()

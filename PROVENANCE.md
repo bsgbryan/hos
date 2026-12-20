@@ -97,6 +97,10 @@ Bryan Maynard requested village navigation and switching between existing experi
 
 `Cargo.toml`, `Cargo.lock`, `build.rs`, `Makefile`, `.gitignore`, `tools/library_disk.py`, `tests/Cargo.toml`, `tests/bsp_diagnostics.py`, `tests/library_disk_test.py`, `tests/explorer_boot.py` and `README.md` extend existing dual-marked build, media, validation and documentation paths. No imported implementation or change of grants. Generated `saves/<BSP>/village.img` is local user data, not a release artifact. External wiki and release documentation remain pending.
 
+## Native lint maintenance after 07d729c
+
+Bryan requested strict Clippy fixes. ChatGPT maintained the existing driver and MMU code and host fixtures in `src/driver.rs`, `src/bsp/device_driver/{uart_rx,uart_tx}.rs`, `src/_arch/aarch64/memory/mmu/translation_table.rs`, `src/block/sd.rs`, `tests/register_io.rs`, `tests/irq/mod.rs` and `apps/explorer/src/{explorer,reader}.rs`. Constructor delegation, descriptor reuse and test expression changes extend the inventoried dual-marked components only. Existing source credits and upstream exceptions remain; no imported code or new permissions.
+
 ## Before distributing
 
 Ship the relevant source and runtime notices alongside the raw image, not just in a Git checkout: [MIT](LICENSE-MIT), [Apache-2.0](LICENSE-APACHE), [third-party credits](THIRD_PARTY.md), and [compiler-builtins terms](LICENSES/Rust-compiler-builtins.txt). Preserve the notices in source distributions. Refresh the inventory for any new version, toolchain, bundled firmware, board files, SDK or host tools. No firmware, physical device, third-party chainloader, or commercial bundle was audited. LTO can obscure origins. Do not treat these checks as an exhaustive license scan or as authority to relicense the tree.

@@ -8,6 +8,9 @@
 //! T0SZ=32 selects VA[31:29] at L2, VA[28:16] at L3 and a 16-bit offset.
 //! Even an empty 512 MiB bank needs an L2 link: HOS checks for L3 faults.
 
+#[cfg(test)]
+use crate::descriptor;
+#[cfg(not(test))]
 #[path = "descriptor.rs"]
 mod descriptor;
 

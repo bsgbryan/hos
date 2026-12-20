@@ -15,6 +15,10 @@ pub struct RxQueue<const N: usize> {
   dropped: usize,
 }
 
+impl<const N: usize> Default for RxQueue<N> {
+  fn default() -> Self { Self::new() }
+}
+
 impl<const N: usize> RxQueue<N> {
   pub const fn new() -> Self {
     assert!(N.is_power_of_two());

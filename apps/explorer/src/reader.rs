@@ -261,7 +261,7 @@ mod tests {
   fn integration_snapshot_exact_boundaries_and_reopen() {
     let mut r = Reader::new();
     let mut data = [b'a'; 16 * 42 + 1];
-    for chunk in data.chunks_exact_mut(42) {
+    for chunk in data.as_chunks_mut::<42>().0 {
       chunk[40..].copy_from_slice(b"\r\n");
     }
     data[672] = b'Z';
@@ -416,7 +416,7 @@ mod tests {
     assert!(size_of::<Page>() <= 656);
     let mut r = Reader::new();
     let mut data = [b'\n'; LIMIT];
-    for line in data[LIMIT - 1344..].chunks_exact_mut(42) {
+    for line in data[LIMIT - 1344..].as_chunks_mut::<42>().0 {
       line[..40].fill(b'x');
       line[40] = b'\r';
     }

@@ -196,7 +196,7 @@ fn saturated_rx_and_tx_rearm_recover_without_losing_masks() {
     assert_eq!(words[14].get(), 0x270);
     words[16].set(0x30);
     for batch in 0..9 {
-      words[0].set(0xf00 | (cycle + batch) % 256);
+      words[0].set(0xf00 | ((cycle + batch) % 256));
       assert_eq!(uart.handle_irq(), (true, batch == 0));
       assert_eq!(words[17].get(), 0x20);
       assert_eq!(words[14].get(), 0x250);
@@ -239,7 +239,7 @@ fn only_a_completed_plan_publishes_and_diagnostics_bypass_the_pump() {
   let error = std::panic::catch_unwind(std::panic::AssertUnwindSafe(|| broken.init_drivers())).unwrap_err();
   assert_eq!(error.downcast_ref::<String>().unwrap(), "Error initializing test route driver: pin failure");
   println!("{}", Early);
-  let plan = DriverManager::new();
+  let plan = DriverManager::default();
   plan.register_driver(Step::new(&Device(true), None));
   plan.register_driver(Step::new(&Device(true), Some(publish)));
   plan.init_drivers();

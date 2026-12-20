@@ -96,7 +96,7 @@ fn receive<const N: usize>(queue: &mut RxQueue<N>, bytes: &[u8]) {
 
 #[test]
 fn queue_wraps_at_full_capacity_and_preserves_byte_order() {
-  let mut queue = RxQueue::<4>::new();
+  let mut queue = RxQueue::<4>::default();
   assert_eq!(queue.pop(), None);
   receive(&mut queue, b"ab\r\n");
   assert_eq!(queue.pop(), Some('a'));
@@ -127,7 +127,7 @@ fn timeout_only_and_combined_irqs_acknowledge_only_timeout_before_drain() {
   for status in [0x40, 0x50, 0x7ff] {
     let mut queue = RxQueue::<4>::new();
     let cleared = Cell::new(0);
-    let mut bytes = [b'z'].into_iter();
+    let mut bytes = b"z".iter().copied();
     queue.service(status, |bits| cleared.set(bits), || {
       assert_eq!(cleared.get(), 0x40);
       bytes.next()

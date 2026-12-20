@@ -45,6 +45,10 @@ pub fn driver_manager() -> &'static DriverManager {
   &BOOT
 }
 
+impl Default for DriverManager {
+  fn default() -> Self { Self::new() }
+}
+
 impl DriverManager {
   pub const fn new() -> Self {
     Self(BootLock::new(Plan { steps: [None; 5], frozen: false }))

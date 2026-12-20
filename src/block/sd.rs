@@ -311,7 +311,8 @@ mod tests {
     assert_eq!(sd.regs.fifo, 0);
     assert_eq!(sd.transfer(Op::Read, 0, &mut bytes), Pending);
     assert_eq!(sd.regs.fifo, 128);
-    assert!(bytes.chunks_exact(4).all(|b| b == [1, 2, 3, 4]));
+    let (words, tail) = bytes.as_chunks::<4>();
+    assert!(tail.is_empty() && words.iter().all(|b| *b == [1, 2, 3, 4]));
     assert_eq!(sd.transfer(Op::Read, 0, &mut bytes), Ready(Ok(())));
     assert_eq!(sd.regs.read(STATUS), 0);
   }

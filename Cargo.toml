@@ -3,8 +3,11 @@ resolver = "3"
 members = ["tests", "apps/adventure", "apps/explorer"]
 default-members = ["."]
 
+[workspace.dependencies]
+legion = { package = "bsgbryan-legion", git = "https://github.com/bsgbryan/legion", rev = "58e3a396032e735eb9a30bcf1e20c832aaa27181", version = "=0.1.0" }
+
 [workspace.package]
-version = "0.32.0"
+version = "0.33.0"
 edition = "2024"
 
 # The image packages expose only board selection. Their shared kernel source
@@ -53,3 +56,6 @@ name = "kernel"
 path = "src/main.rs"
 test = false
 bench = false
+
+[dependencies]
+legion.workspace = true

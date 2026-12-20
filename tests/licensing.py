@@ -13,6 +13,9 @@ from typing import NamedTuple
 ROOT = Path(__file__).resolve().parents[1]
 INDEX = 'LICENSES/inventory.tsv'
 DUAL = 'MIT OR Apache-2.0'
+REV = '58e3a396032e735eb9a30bcf1e20c832aaa27181'
+LEGION = {'package': 'bsgbryan-legion', 'version': '=0.1.0', 'git': 'https://github.com/bsgbryan/legion', 'rev': REV}
+LOCKED = {'name': LEGION['package'], 'version': '0.1.0', 'source': f"git+{LEGION['git']}?rev={REV}#{REV}"}
 MARKER = 'SPDX-License-' + 'Identifier:'
 GROUPS = {'base', 'integration', 'block', 'hosfs', 'ecs', 'simulation', 'graphics',
           'kenney', 'adventure', 'explorer', 'review'}
@@ -105,11 +108,14 @@ def check_file(path, entry, data):
                 or package.get('publish') is not False or 'workspace' in package
                 or package.get('version') != {'workspace': True} or package.get('autotests') is not False):
             return 'review package licensing and workspace boundaries'
+        if manifest.get('dependencies') != {'legion': {'workspace': True}}:
+            return 'review direct dependencies'
         workspace = manifest.get('workspace')
         if path == 'Cargo.toml':
             if (not isinstance(workspace, dict) or workspace.get('members') != ['tests', 'apps/adventure', 'apps/explorer']
                     or workspace.get('default-members') != ['.'] or workspace.get('resolver') != '3'
-                    or set(workspace) != {'members', 'default-members', 'resolver', 'package', 'lints'}
+                    or workspace.get('dependencies') != {'legion': LEGION}
+                    or set(workspace) != {'dependencies', 'members', 'default-members', 'resolver', 'package', 'lints'}
                     or not isinstance(workspace['package'], dict)
                     or set(workspace['package']) != {'version', 'edition'}):
                 return 'review workspace membership and defaults'
@@ -117,12 +123,13 @@ def check_file(path, entry, data):
             return 'unexpected nested workspace'
     elif path == 'Cargo.lock':
         packages = tomllib.loads(text).get('package')
-        if (not isinstance(packages, list) or len(packages) != len(MANIFESTS)
-                or any(not isinstance(pkg, dict) or set(pkg) != {'name', 'version'}
+        if (not isinstance(packages, list) or len(packages) != len(MANIFESTS) + 1
+                or packages.count(LOCKED) != 1
+                or any(not isinstance(pkg, dict) or set(pkg) != {'name', 'version', 'dependencies'}
                        or not isinstance(pkg['name'], str) or not isinstance(pkg['version'], str)
-                       for pkg in packages)
-                or {pkg['name'] for pkg in packages} != set(MANIFESTS.values())
-                or len({pkg['version'] for pkg in packages}) != 1):
+                       or pkg['dependencies'] != [LEGION['package']] for pkg in packages if pkg != LOCKED)
+                or {pkg['name'] for pkg in packages if pkg != LOCKED} != set(MANIFESTS.values())
+                or len({pkg['version'] for pkg in packages if pkg != LOCKED}) != 1):
             return 'review dependency provenance and distribution notices'
     elif path == 'LICENSING.md' and '**None at this revision.**' not in text:
         return 'review component designations and package terms'
@@ -170,12 +177,16 @@ class Licensing(unittest.TestCase):
         self.files['LICENSING.md'] = b'**None at this revision.**'
         for path, name in MANIFESTS.items():
             self.files[path] = (f'[package]\nname = "{name}"\nlicense = "{DUAL}"\n'
-                                'version.workspace = true\npublish = false\nautotests = false\n').encode()
+                                'version.workspace = true\npublish = false\nautotests = false\n[dependencies]\n'
+                                'legion.workspace = true\n').encode()
         self.files['Cargo.toml'] += (b'[workspace]\nmembers = ["tests", "apps/adventure", "apps/explorer"]\n'
                                      b'default-members = ["."]\nresolver = "3"\n[workspace.lints]\n'
                                      b'[workspace.package]\nversion = "1.0.0"\nedition = "2024"\n')
-        self.files['Cargo.lock'] = ''.join(f'[[package]]\nname = "{name}"\nversion = "1.0.0"\n'
-                                           for name in MANIFESTS.values()).encode()
+        self.files['Cargo.toml'] += ('[workspace.dependencies.legion]\n' + ''.join(
+            f'{k} = "{v}"\n' for k, v in LEGION.items())).encode()
+        self.files['Cargo.lock'] = (''.join(f'[[package]]\nname = "{name}"\nversion = "1.0.0"\n'
+                                            'dependencies = ["bsgbryan-legion"]\n' for name in MANIFESTS.values())
+                                    + '[[package]]\n' + ''.join(f'{k} = "{v}"\n' for k, v in LOCKED.items())).encode()
         self.files['Makefile'] = (f'# {MARKER} {DUAL}\n'
                                   f'\tcp {ART}License.txt $(display_out)/Kenney-CC0.txt\n').encode()
         self.files['src/library.rs'] = f'// {MARKER} {DUAL}\n'.encode()
@@ -237,6 +248,16 @@ class Licensing(unittest.TestCase):
         self.files['Cargo.toml'] = root
         self.files['tests/Cargo.toml'] += b'[workspace]'
         self.assertEqual(self.scan(self.paths), ['tests/Cargo.toml: unexpected nested workspace'])
+
+    def test_legion_pin_and_edges(self):
+        for path, old in [('Cargo.toml', REV), ('Cargo.lock', REV), ('Cargo.lock', 'bsgbryan-legion'),
+                          ('tests/Cargo.toml', 'legion.workspace')]:
+            with self.subTest(path=path, old=old):
+                original = self.files[path]
+                self.files[path] = original.replace(old.encode(), b'unreviewed', 1)
+                self.assertEqual(len(self.scan(self.paths)), 1)
+                self.files[path] = original
+        self.assertEqual(self.scan(self.paths), [])
 
     def test_workspace_lock_stress_and_recovery(self):
         lock = self.files['Cargo.lock']

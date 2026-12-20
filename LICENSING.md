@@ -18,6 +18,10 @@ Bryan Maynard has chosen a noncommercial community / separate commercial permiss
 | Inherited sources, Rust runtime, license texts and notices | Retain applicable upstream terms and attribution. See [the distribution review](PROVENANCE.md). |
 | Components approved for PolyForm | **None at this revision.** No exclusive commercial rights over the current kernel are asserted. |
 
+## Legion core
+
+All HOS workspace members depend on the same reviewed [Legion revision](https://github.com/bsgbryan/legion/tree/58e3a396032e735eb9a30bcf1e20c832aaa27181). The first-party ECS extraction retains MIT OR Apache-2.0. The Legion compiler and future SDK are not kernel dependencies. Check both Git pins, grants and upstream notices before updating. Release copies must include the applicable license texts and notices; see [credits](THIRD_PARTY.md).
+
 ## Inventory review
 
 Before implementation, follow [the mandatory review](AGENTS.md#mandatory-licensing-and-provenance-review). Name the existing component being extended and its terms, or document third-party evidence. For a new independent component, obtain Bryan Maynard's recorded approval **even for permissive terms** and verify the relevant permissions first. Stop on uncertainty. See the [v0.27 decision record](PROVENANCE.md#v0270-review). The [workspace review](PROVENANCE.md#workspace-review-after-v0270) separates native checks (`hos-host-tests`, `tests/Cargo.toml`) from the kernel (`hos`, `Cargo.toml`). The `hos-adventure` and `hos-explorer` image packages also use the same existing software. All four explicitly retain `MIT OR Apache-2.0` for existing software with the exceptions above. There is no workspace-wide license default. A Cargo feature is not a separate package, and moving files does not change rights. Before a future mixed release, isolate cleared components with accurate manifests and distribution notices; review the combined artifact too.

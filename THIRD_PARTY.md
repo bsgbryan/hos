@@ -38,3 +38,7 @@ The [library renderer](apps/explorer/src/library.rs) uses Kenney's player (5) to
 ## Maintaining attribution
 
 Record sources, versions, copied paths and modifications in the same change as an import. Keep upstream notices and add a modification notice where appropriate. Recheck licenses of actual distributed artifacts, including compiler runtime components, firmware, host tools and images. An external build requirement is not automatically part of a kernel distribution. Retain this historical record when removing code; attribution is not a claim of endorsement.
+
+## Legion ECS
+
+[Legion](https://github.com/bsgbryan/legion/tree/58e3a396032e735eb9a30bcf1e20c832aaa27181) v0.1.0 adapts the HOS ECS from `d7acf10` at `f531ccc` into a portable Rust core. Bryan Maynard directed the extraction; ChatGPT adapted the implementation and tests. Retain [MIT](LICENSE-MIT) OR [Apache-2.0](LICENSE-APACHE) and the modification notices in Legion. Both license texts match those in Legion. This is not the unrelated crates.io ECS of the same name. HOS retains the scheduling and worker adapter. No Frea TypeScript code is embedded.

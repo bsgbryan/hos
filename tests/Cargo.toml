@@ -39,3 +39,6 @@ path = "controls.rs"
 [[test]]
 name = "checkpoint"
 path = "checkpoint.rs"
+
+[dependencies]
+legion.workspace = true

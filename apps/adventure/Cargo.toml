@@ -24,3 +24,6 @@ path = "../../src/main.rs"
 required-features = ["adventure"]
 test = false
 bench = false
+
+[dependencies]
+legion.workspace = true

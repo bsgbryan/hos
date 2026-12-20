@@ -19,6 +19,13 @@ def check_kernel(*features):
                           capture_output=True, text=True, timeout=60, check=False)
 
 
+def legion_source():
+    metadata = subprocess.check_output(['cargo', 'metadata', '--locked', '--format-version', '1'],
+                                       cwd=Path(__file__).resolve().parents[1], timeout=60)
+    core, = (p for p in json.loads(metadata)['packages'] if p['name'] == 'bsgbryan-legion')
+    return Path(core['manifest_path']).parent / 'src/lib.rs'
+
+
 class EditorChecks(unittest.TestCase):
     root = Path(__file__).resolve().parents[1]
 
@@ -45,6 +52,11 @@ class EditorChecks(unittest.TestCase):
                 self.assertFalse([e for e in events if e['reason'] == 'compiler-message'])
                 targets = [e for e in events if e['reason'] == 'compiler-artifact'
                            and e['target']['kind'] != ['custom-build']]
+                libraries = [e for e in targets if e['target']['kind'] == ['lib']]
+                self.assertEqual([e['target']['name'] for e in libraries], ['legion', 'legion'])
+                self.assertCountEqual(['aarch64-unknown-none-softfloat' in Path(e['filenames'][0]).parts
+                                       for e in libraries], [True, False])
+                targets = [e for e in targets if e not in libraries]
                 self.assertEqual({e['target']['name'] for e in targets if e['profile']['test']}, expected)
                 self.assertEqual([e['target']['name'] for e in targets if not e['profile']['test']], ['kernel'])
                 for event in targets:
@@ -55,7 +67,8 @@ class EditorChecks(unittest.TestCase):
     def test_editor_reports_both_failures_in_one_pass(self):
         # Never inject deliberate compiler failures into the working tree.
         with tempfile.TemporaryDirectory() as directory:
-            root = Path(directory)
+            root = Path(directory) / 'hos'
+            root.mkdir()
             for name in ('Makefile', 'Cargo.toml', 'Cargo.lock'):
                 shutil.copyfile(self.root / name, root / name)
             (root / 'src').mkdir()
@@ -164,13 +177,19 @@ class BoardSelection(unittest.TestCase):
         # Reuse the host crate so the type checks use the real dispatcher and stores.
         tests = Path(__file__).resolve().parent
         source = (tests / 'unit.rs').read_text()
-        for value, bound, expected in [('Request', 'Send', []), ("World<'static>", 'Send', ['E0277']),
+        temp = tempfile.TemporaryDirectory()
+        self.addCleanup(temp.cleanup)
+        library = Path(temp.name) / 'liblegion.rlib'
+        subprocess.run(['rustc', '--edition=2024', '-D', 'warnings', '--crate-type', 'rlib', '--crate-name',
+                        'legion', legion_source(), '-o', library], check=True, timeout=60)
+        for value, bound, expected in [('Request', 'Send', []), ("Runner<'static>", 'Send', ['E0277']),
+                                       ("Runner<'static>", 'Sync', ['E0277']), ("World<'static>", 'Send', ['E0277']),
                                        ("World<'static>", 'Sync', ['E0277'])]:
             with self.subTest(value=value, bound=bound), tempfile.TemporaryDirectory() as output:
                 probe = f'\n#[test] fn probe() {{ fn require<T: {bound}>() {{}} require::<ecs::{value}>(); }}'
                 result = subprocess.run(
                     ['rustc', '--edition=2024', '--test', '--emit=metadata', '--error-format=json',
-                     '-D', 'warnings', '--out-dir', output, '-'], cwd=tests, input=source + probe,
+                     '-D', 'warnings', '--extern', f'legion={library}', '--out-dir', output, '-'], cwd=tests, input=source + probe,
                     capture_output=True, text=True, timeout=60, check=False)
                 errors = [event for event in map(json.loads, result.stderr.splitlines())
                           if event['level'] in ('warning', 'error') and event['spans']]
@@ -188,12 +207,22 @@ class BoardSelection(unittest.TestCase):
             self.assertEqual(result.stderr, '')
             metadata = json.loads(result.stdout)
             packages = {pkg['name']: pkg for pkg in metadata['packages']}
+            core = packages.pop('bsgbryan-legion')
+            self.assertEqual(core['version'], '0.1.0')
+            self.assertEqual(core['license'], 'MIT OR Apache-2.0')
+            self.assertEqual(core['dependencies'], [])
+            self.assertEqual(core['source'], 'git+https://github.com/bsgbryan/legion?rev='
+                             '58e3a396032e735eb9a30bcf1e20c832aaa27181#58e3a396032e735eb9a30bcf1e20c832aaa27181')
+            self.assertEqual([(t['kind'], t['name']) for t in core['targets']], [(['lib'], 'legion')])
             self.assertCountEqual(packages, ['hos', 'hos-host-tests', 'hos-adventure', 'hos-explorer'])
             self.assertEqual(metadata['workspace_default_members'], [packages['hos']['id']])
             self.assertCountEqual(metadata['workspace_members'], [pkg['id'] for pkg in packages.values()])
             self.assertEqual(len({pkg['version'] for pkg in packages.values()}), 1)
             for pkg in packages.values():
-                self.assertEqual(pkg['dependencies'], [])
+                self.assertEqual(len(pkg['dependencies']), 1)
+                dep = pkg['dependencies'][0]
+                self.assertEqual((dep['name'], dep['rename'], dep['req'], dep['source'], dep['kind']),
+                                 ('bsgbryan-legion', 'legion', '=0.1.0', core['source'].split('#')[0], None))
                 self.assertEqual(pkg['license'], 'MIT OR Apache-2.0')
                 self.assertEqual(pkg['publish'], [])
                 kinds = {'test', 'custom-build'} if pkg['name'] == 'hos-host-tests' else {'bin', 'custom-build'}

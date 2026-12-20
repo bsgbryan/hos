@@ -108,12 +108,26 @@ test_licensing:
 test_diagnostics: test_licensing
 	python3 tests/bsp_diagnostics.py -v
 
-test_unit: $(host)
+# Direct rustc harnesses must use the exact Git checkout Cargo locked.
+legion_src = $(shell python3 -B -c 'from sys import path; path.insert(0, "tests"); from bsp_diagnostics import legion_source; print(legion_source())')
+.PHONY: test_legion legion_rlib
+test_unit: test_legion $(host)
+test_legion:
+	@mkdir -p target
+	rustc --edition=2024 -D warnings -D linker-messages --test "$(legion_src)" -o target/legion-tests
+	@target/legion-tests
+
+legion_rlib:
+	@mkdir -p target
+	rustc --edition=2024 -D warnings -D missing_docs --crate-name legion --crate-type rlib "$(legion_src)" -o target/liblegion.rlib
+
+unit: legion_rlib
+unit: externs := --extern legion=target/liblegion.rlib
 register_io: board_cfg := --cfg 'feature="bsp_$(BSP)"'
 # linker-messages is exempt from -D warnings; reject host linker warnings too.
 $(host):
 	@mkdir -p target
-	rustc --edition=2024 -D warnings -D linker-messages --test tests/$@.rs $(board_cfg) -o target/$@-$(BSP)
+	rustc --edition=2024 -D warnings -D linker-messages --test tests/$@.rs $(externs) $(board_cfg) -o target/$@-$(BSP)
 	@target/$@-$(BSP)
 
 boot := python3 tests/boot.py $(QEMU_BINARY) $(machine)

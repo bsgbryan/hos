@@ -3,17 +3,34 @@
 version = 4
 
 [[package]]
+name = "bsgbryan-legion"
+version = "0.1.0"
+source = "git+https://github.com/bsgbryan/legion?rev=58e3a396032e735eb9a30bcf1e20c832aaa27181#58e3a396032e735eb9a30bcf1e20c832aaa27181"
+
+[[package]]
 name = "hos"
-version = "0.32.0"
+version = "0.33.0"
+dependencies = [
+ "bsgbryan-legion",
+]
 
 [[package]]
 name = "hos-adventure"
-version = "0.32.0"
+version = "0.33.0"
+dependencies = [
+ "bsgbryan-legion",
+]
 
 [[package]]
 name = "hos-explorer"
-version = "0.32.0"
+version = "0.33.0"
+dependencies = [
+ "bsgbryan-legion",
+]
 
 [[package]]
 name = "hos-host-tests"
-version = "0.32.0"
+version = "0.33.0"
+dependencies = [
+ "bsgbryan-legion",
+]

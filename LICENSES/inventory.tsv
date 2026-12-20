@@ -14,7 +14,7 @@ LICENSING.md	integration	document	-
 Makefile	integration	MIT OR Apache-2.0	2ce2770cd04e7ccc1d3cf61543f471b750e211fff964f093d19d2883eb04b9e1
 PROVENANCE.md	integration	document	-
 README.md	integration	document	-
-THIRD_PARTY.md	integration	credits	f62a0b25bb0d353dc117a8a364e567d155d475d229e2ba38122b958a9d00baa0
+THIRD_PARTY.md	integration	credits	48de249f768787ef2ea396aa2217a3745a2b3a41c81b9e0e1d4fa80281c6c223
 apps/adventure/Cargo.toml	adventure	metadata	-
 apps/adventure/src/adventure.rs	adventure	MIT OR Apache-2.0	a875ee3f6592d52255833109af5adf902a453e9ea51a567200213fc5ea3f8d5b
 apps/adventure/src/scene.rs	adventure	MIT OR Apache-2.0	397c83a9dde86da5a7aa041acbc7071f98a1e7f35a58b1456f9e6b07eec1e0ba

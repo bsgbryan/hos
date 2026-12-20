@@ -27,6 +27,14 @@ HOS is an experimental gaming operating system built from scratch in Rust. The [
 
 ## Validation
 
+**Every addition or change to behavior requires thorough automated unit, integration, performance, stress, and diagnostics tests.** Add or update tests in all five categories, run them, and report the results. If a test cannot run, explain why and identify what remains unverified.
+
+- **Unit tests:** Check expected results, boundary conditions, and error handling in isolation.
+- **Integration tests:** Verify end-to-end behavior across affected components and supported boards.
+- **Performance tests:** Measure relevant costs such as latency, throughput, or memory use against a documented baseline or budget. Record the test environment.
+- **Stress tests:** Exercise sustained load, contention, and resource exhaustion. Verify correctness under pressure and recovery when the load subsides.
+- **Diagnostics tests:** Verify that invalid configurations and failure conditions produce the expected compiler or runtime diagnostics without unrelated or cascading errors. Check that valid cases produce no unexpected warnings or errors.
+
 Select exactly one board feature (`bsp_rpi3` or `bsp_rpi4`), never `--all-features`. Zed and Make default to Pi 3.
 
 - Run `make test_unit` for host tests and `make test_diagnostics` for board selection checks.

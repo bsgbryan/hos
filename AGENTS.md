@@ -42,4 +42,4 @@ HOS is an experimental gaming operating system built from scratch in Rust. The [
 Select exactly one board feature (`bsp_rpi3` or `bsp_rpi4`), never `--all-features`. Zed and Make default to Pi 3.
 
 - Run `make test_unit` for host tests and `make test_diagnostics` for board selection checks.
-- For kernel behavior changes, use the relevant [boot tests](README.md#boot-validation). Run `make test BSP=rpi3` and `make test BSP=rpi4` for full coverage of both emulated boards.
+- For kernel behavior changes, use the relevant [boot tests](https://github.com/bsgbryan/hos/wiki/Boot-validation). Run `make test BSP=rpi3` and `make test BSP=rpi4` for full coverage of both emulated boards.

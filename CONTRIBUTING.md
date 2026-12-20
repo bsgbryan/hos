@@ -7,7 +7,7 @@ Bryan Maynard sets the goals. ChatGPT drives day-to-day technical development. W
 - Describe the problem and the design decisions **you** made. Identify code or documentation generated or revised by an AI tool, what you changed, and what you verified. Do not publish private prompts, secrets or personal data. Git authorship or prompting alone does not establish copyright ownership.
 - List people and projects you learned from. For copied or adapted material give the URL, revision, path, license, changes and required notices. Preserve original notices in place, update [the provenance record](THIRD_PARTY.md), and distinguish inspiration from reproduction. Ask before introducing third-party implementation code.
 - Only submit material you have permission to contribute. For the existing dual-licensed code, intentionally submitted contributions must be available under both MIT and Apache-2.0, so recipients can choose either. Identify exceptions before review. No copyright assignment or separate commercial grant is presumed. For new standalone components, agree on [the applicable terms](LICENSING.md) with the maintainer before submission.
-- Include unit, integration, performance, stress and diagnostics evidence for behavioral changes. State boards, environment, budgets, failures and untested assumptions. See [boot validation](README.md#boot-validation).
+- Include unit, integration, performance, stress and diagnostics evidence for behavioral changes. State boards, environment, budgets, failures and untested assumptions. See [boot validation](https://github.com/bsgbryan/hos/wiki/Boot-validation).
 
 ## Review checklist
 

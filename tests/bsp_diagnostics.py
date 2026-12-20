@@ -41,8 +41,14 @@ class BoardSelection(unittest.TestCase):
         self.assert_rejected('Conflicting BSPs. Enable only one of `bsp_rpi3` or `bsp_rpi4`.',
                              'bsp_rpi3', 'bsp_rpi4')
 
+    def test_adventure_requires_exclusive_storage(self):
+        for feature in ('sim_test', 'fs_test', 'block_test'):
+            with self.subTest(feature=feature):
+                self.assert_rejected('Adventure requires exclusive simulation and SD access; disable sim_test, fs_test and block_test.',
+                                     'bsp_rpi3', 'adventure', feature)
+
     def test_service_images_have_no_unexpected_diagnostics(self):
-        features = ('io_test', 'block_test', 'fs_test', 'ecs_test', 'simulation', 'sim_test', 'graphics')
+        features = ('io_test', 'block_test', 'fs_test', 'ecs_test', 'simulation', 'sim_test', 'graphics', 'adventure')
         for board, feature in itertools.product(('bsp_rpi3', 'bsp_rpi4'), features):
             with self.subTest(board=board, feature=feature):
                 result = check_kernel(board, feature)

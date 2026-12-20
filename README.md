@@ -18,10 +18,32 @@ The [headless ECS](src/ecs.rs) runs explicitly requested simulation ticks on cor
 
 `make graphics` opens a QEMU window for the same simulation. Use **the terminal**, not the display window, for the keys above. Add `BSP=rpi4` for Pi 4. The gold pause bars turn into a green play arrow when running. Walls follow the collision map; gravel and grass are walkable. The [native software renderer](src/graphics.rs) uses [Kenney](https://www.kenney.nl/)'s Micro Roguelike 1.4 sprites (CC0). `make graphics_image` builds without launching QEMU. `make test_graphics` checks the actual display headlessly and leaves `target/graphics/<BSP>/screen.ppm` for inspection.
 
+## Play the adventure
+
+Run `make adventure` for Pi 3 or `make adventure BSP=rpi4` for Pi 4. Type in the launching **terminal**. Press `g` to play, then `e` to ask the guide for a hint. Bring the treasure back to the guide and look for two missing patrols. [Kenney's Micro Roguelike 1.4](THIRD_PARTY.md#micro-roguelike-artwork) provides the CC0 sprites.
+
+| Keys | Action |
+| --- | --- |
+| `wasd` | Move one tile per key. Bumping an obstacle turns the facing marker. |
+| `e` | Interact with the facing neighbor, then check north, east, south and west. With nobody and nothing nearby, drink a potion if hurt. |
+| `g` / `p` | Play or pause. Pause clears the 16-action queue. |
+| `k` / `l` | Save or load. Both pause and clear the queue. Wait for the result, then press `g`. |
+| `r` / `?` | Restart the expedition without deleting the save, or report location, HP and the current hint. |
+
+Each orange thorn tile costs one heart **on entry**. At zero hearts you return to camp and lose unsaved progress. First contact with each patrol heals you. The three-slot pack holds up to two potions and a quest item. A full action queue rejects the newest action. Inputs while storage is busy are echoed but do not change the world.
+
+**Save data:** Make creates `saves/<BSP>/quest.img` once, outside `target/` so `make clean` preserves it. Back up the image with QEMU stopped. The first explicit save initializes HOSFS only on a specially marked 32 MiB image with all 128 volume sectors blank. Later saves replace `/quest` on the marked volume. Boot, reset and load never format. Do not attach a real SD card or repurpose this image. The 25-byte `ADV` v1 record is independent of the headless simulation's `SIM` v1 record. Checksums detect damage, not tampering; physical power-loss behavior is untested.
+
+`make adventure_image` builds without running or creating a save disk. `make test_adventure` exercises the UART, screenshots, quest and storage across fresh QEMU processes using only temporary images.
+
+### World and rendering budgets
+
+The [world](src/adventure.rs) derives terrain, decoration, objects and collision from the same 64×40 map. The ECS holds player pose, health and inventory; saves store logical values and quest flags, not entity handles. The shared 50 Hz clock consumes at most one action per tick. The [renderer](src/scene.rs) follows the player in four-pixel increments, redraws dirty tiles, and uses bitmap text for hints. The 32×24 viewport can expose partial tiles during scrolling. One turn composes at most a row, draws the overlay, or transfers at most 2,304 physical pixels. A scrolling frame with unchanged HUD transfers 442,368 pixels; a settled paused view transfers none. These are work bounds, not a frame-rate guarantee.
+
 ## How graphics works
 
-- The graphical image alone negotiates 768×624 RGB32 through the [VideoCore mailbox](src/display.rs) before enabling caches. It requires the QEMU VideoCore reservation in the top 64 MiB of the low GiB. The kernel checks the returned address, stride and allocation against RAM and MMIO before installing non-executable Device mappings. An unsupported response stops graphical boot with a UART diagnostic. No physical board has been validated.
-- Core 0 draws 32×24 eight-pixel tiles and a 16-pixel control strip into a 208 KiB logical buffer, then expands pixels 3× without interpolation. Initial work is split across scheduler turns (one tile row, the HUD/player, or one scanline per turn). Simulation ticks publish only position and play state. If updates arrive during presentation, the renderer finishes that snapshot and then uses the latest one.
+- The two graphical modes negotiate 768×624 RGB32 through the [VideoCore mailbox](src/display.rs) before enabling caches. They require the QEMU VideoCore reservation in the top 64 MiB of the low GiB. The kernel checks the returned address, stride and allocation against RAM and MMIO before installing non-executable Device mappings. An unsupported response stops graphical boot with a UART diagnostic. No physical board has been validated.
+- In the `make graphics` demo, core 0 draws 32×24 eight-pixel tiles and a 16-pixel control strip into a 208 KiB logical buffer, then expands pixels 3× without interpolation. Initial work is split across scheduler turns (one tile row, the HUD/player, or one scanline per turn). Simulation ticks publish only position and play state. If updates arrive during presentation, the renderer finishes that snapshot and then uses the latest one.
 - A full frame costs 479,232 pixel stores. After initialization, two 8×8 player regions and one status region cost at most 1,728 stores per change. Unchanged views need none. A single scanout avoids a second physical buffer and firmware calls per frame, but does not guarantee tear-free presentation. These are work limits, not hardware timings.
 - `python3 tools/kenney.py` regenerates the indexed atlas from the packed color PNG; `--check` verifies it without writing. Python is a host tool, not part of the kernel.
 
@@ -53,7 +75,7 @@ The current HOS kernel remains available under [MIT](LICENSE-MIT) or [Apache-2.0
 
 # Credit
 
-Thank you to **[Kenney](https://www.kenney.nl/)** for [Micro Roguelike 1.4](assets/kenney_micro-roguelike/License.txt), the CC0 art used in the graphical simulation. See [asset provenance](THIRD_PARTY.md#micro-roguelike-artwork).
+Thank you to **[Kenney](https://www.kenney.nl/)** for [Micro Roguelike 1.4](assets/kenney_micro-roguelike/License.txt), the CC0 art used in the graphical simulation and adventure. See [asset provenance](THIRD_PARTY.md#micro-roguelike-artwork).
 
 Thank you to **Andre Richter**, the **Rust Raspberry Pi OS Tutorials contributors**, and **RusPiRo**. Their work helped Bryan Maynard get HOS running on Raspberry Pi. Building our own implementations does not erase that history. See [people, source origins and license notices](THIRD_PARTY.md).
 

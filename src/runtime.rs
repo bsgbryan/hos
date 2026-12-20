@@ -9,6 +9,8 @@ mod channel_test;
 mod echo;
 #[cfg(feature = "simulation")]
 mod simulation;
+#[cfg(feature = "adventure")]
+mod checkpoint;
 #[cfg(feature = "sim_test")]
 mod sim_test;
 #[cfg(feature = "ecs_test")]
@@ -37,14 +39,18 @@ const FS_TASK: usize = 4;
 const ECS_TASK: usize = 5;
 
 #[cfg(feature = "graphics")]
-use crate::{graphics::Renderer, synchronization::{BootLock, interface::Mutex}};
+use crate::synchronization::{BootLock, interface::Mutex};
+#[cfg(all(feature = "graphics", not(feature = "adventure")))]
+use crate::{graphics::Renderer, sim::State};
+#[cfg(feature = "adventure")]
+use crate::{scene::Renderer, adventure::State};
 
 // Only foreground tasks on core 0 access the canvas, never IRQs or workers.
 #[cfg(feature = "graphics")]
 static SCREEN: BootLock<Renderer> = BootLock::new(Renderer::new());
 
 #[cfg(feature = "graphics")]
-fn show(state: crate::sim::State, playing: bool) {
+fn show(state: State, playing: bool) {
   if SCREEN.lock(|screen| screen.submit(state, playing)) {
     // The scheduler diagnostic image also owns slots 6 and 7.
     let slot = if cfg!(feature = "scheduler_test") { 8 } else { ECS_TASK + 1 };
@@ -115,7 +121,7 @@ pub fn run(uart: &'static dyn All) -> ! {
   #[cfg(not(feature = "simulation"))]
   let mut echo = || state.step(|| uart.try_read_char(), crate::io::echo);
   #[cfg(feature = "simulation")]
-  let mut simulation_stores = crate::sim::Stores::default();
+  let mut simulation_stores = simulation::Stores::default();
   #[cfg(feature = "simulation")]
   let mut echo = simulation::task(uart, &mut simulation_stores);
   let mut io = crate::io::task();
@@ -157,7 +163,9 @@ pub fn run(uart: &'static dyn All) -> ! {
       #[cfg(feature = "graphics")]
       Task::new(budget, &mut draw),
     ]);
-    #[cfg(feature = "simulation")]
+    #[cfg(feature = "adventure")]
+    crate::info!("Adventure: g play, p pause, r reset, wasd move, e interact, k save, l load, ? status");
+    #[cfg(all(feature = "simulation", not(feature = "adventure")))]
     crate::info!("Simulation: g play, p pause, r reset, wasd move, ? status");
     #[cfg(feature = "graphics")]
     wake_console();

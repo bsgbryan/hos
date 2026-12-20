@@ -78,10 +78,10 @@ objdump: kernel
 nm: kernel
 	$(NM_BINARY) --demangle --print-size --numeric-sort target/$(elf)
 
-host := unit register_io descriptors status controls
+host := unit register_io descriptors status controls checkpoint
 boots := test_exceptions test_timers test_scheduler test_memory test_smp test_channels test_io test_block test_fs test_ecs test_sim
 .PHONY: test test_tools test_unit test_diagnostics test_boot $(boots) $(host)
-test: test_tools test_unit test_diagnostics test_boot $(boots) test_entry test_graphics
+test: test_tools test_unit test_diagnostics test_boot $(boots) test_entry test_graphics test_adventure
 
 .PHONY: test_entry
 test_entry: test_boot test_exceptions
@@ -123,13 +123,28 @@ test_sim: mode :=
 test_fs: boot := python3 tests/fs_boot.py $(QEMU_BINARY) $(machine)
 test_fs: mode :=
 
+adventure_out := target/adventure/$(BSP)
 graphics_out := target/graphics/$(BSP)
-.PHONY: graphics_image graphics test_graphics
-graphics_image:
+quest_disk := saves/$(BSP)/quest.img
+.PHONY: adventure_image adventure test_adventure graphics_image graphics test_graphics
+adventure_image graphics_image: mode = $(patsubst %_image,%,$@)
+adventure_image graphics_image: display_out = target/$(mode)/$(BSP)
+adventure_image graphics_image:
 	python3 tools/kenney.py --check
-	$(build) --target-dir $(graphics_out) --features graphics
-	$(image) $(graphics_out)/$(elf) $(graphics_out)/kernel8.img
-	cp assets/kenney_micro-roguelike/License.txt $(graphics_out)/Kenney-CC0.txt
+	$(build) --target-dir $(display_out) --features $(mode)
+	$(image) $(display_out)/$(elf) $(display_out)/kernel8.img
+	cp assets/kenney_micro-roguelike/License.txt $(display_out)/Kenney-CC0.txt
+
+$(quest_disk):
+	@mkdir -p saves/$(BSP)
+	python3 tools/quest_disk.py $@
+
+adventure: adventure_image $(quest_disk)
+	$(QEMU_BINARY) -M $(machine) -serial stdio -kernel $(adventure_out)/kernel8.img -drive if=sd,format=raw,file=$(quest_disk)
+
+test_adventure: adventure_image
+	python3 -B tests/adventure_boot.py $(QEMU_BINARY) $(machine) $(adventure_out)/kernel8.img
+
 
 graphics: graphics_image
 	$(QEMU_BINARY) -M $(machine) -serial stdio -kernel $(graphics_out)/kernel8.img

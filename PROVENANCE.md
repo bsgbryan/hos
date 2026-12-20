@@ -43,6 +43,10 @@ The historical v0.18.0 fingerprints above do not describe these builds. Bryan Ma
 | `assets/kenney_micro-roguelike/Tilemap/colored_tilemap_packed.png` | `a3ef37b07dfee7367f17513d0d3ff1256e2cc208af76bd094666b61db69d3812` |
 | `src/kenney.bin` | `cd1bfeabcca2dd8a1223ce0a859b1c3c3bd0f122670e4c9f72c5bf02c7ce5640` |
 
+## v0.25.0 supplement — adventure
+
+The opt-in `adventure` image uses the same Kenney Micro Roguelike 1.4 CC0 atlas and conversion as above. `make adventure_image` verifies it and places the original credit at `target/adventure/<BSP>/Kenney-CC0.txt`. Include it with the software notices. See [artwork credits](THIRD_PARTY.md#micro-roguelike-artwork) for the additional sprite IDs. The per-board `saves/` images are local player data, not release artifacts.
+
 ## Before distributing
 
 Ship the relevant source and runtime notices alongside the raw image, not just in a Git checkout: [MIT](LICENSE-MIT), [Apache-2.0](LICENSE-APACHE), [third-party credits](THIRD_PARTY.md), and [compiler-builtins terms](LICENSES/Rust-compiler-builtins.txt). Preserve the notices in source distributions. Refresh the inventory for any new version, toolchain, bundled firmware, board files, SDK or host tools. No firmware, physical device, third-party chainloader, or commercial bundle was audited. LTO can obscure origins. Do not treat these checks as an exhaustive license scan or as authority to relicense the tree.

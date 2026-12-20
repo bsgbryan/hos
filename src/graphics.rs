@@ -3,9 +3,7 @@
 //! Foreground presentation of the simulation. Art IDs refer to Kenney's
 //! Micro Roguelike 1.4 packed color sheet (CC0, www.kenney.nl).
 
-#[path = "raster.rs"]
-mod raster;
-use raster::Canvas;
+use crate::raster::Canvas;
 use crate::sim::{self, State, UNIT};
 
 const SCALE: usize = 3;

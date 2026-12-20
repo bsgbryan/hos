@@ -31,7 +31,7 @@ See the [second audit](PROVENANCE.md) for the build fingerprints and distributio
 
 **[Kenney](https://www.kenney.nl/)** created and distributed [Micro Roguelike](https://kenney.nl/assets/micro-roguelike) 1.4 under [CC0 1.0](https://creativecommons.org/publicdomain/zero/1.0/). Bryan Maynard supplied the pack. HOS retains the original [notice](assets/kenney_micro-roguelike/License.txt), [sheet notes](assets/kenney_micro-roguelike/Tilesheet.txt) and [packed color PNG](assets/kenney_micro-roguelike/Tilemap/colored_tilemap_packed.png). Unlike the spaced sheet, the packed sheet has no gutters.
 
-[The converter](tools/kenney.py) rearranges the 16×10 grid into 160 consecutive 8×8 tiles and pads the RGBA palette in `src/kenney.bin`. The `graphics` image embeds this art; ordinary and headless simulation images do not. HOS selects walls (1, 66), ground details (68, 69) and the player (5) for its own simulation layout. Kenney's sample scene is not used. Credit is appreciated, not required by CC0.
+[The converter](tools/kenney.py) rearranges the 16×10 grid into 160 consecutive 8×8 tiles and pads the RGBA palette in `src/kenney.bin`. The `graphics` and `adventure` images embed this art; ordinary and headless simulation images do not. HOS selects walls (1, 66), ground details (68, 69) and the player (5) for its own simulation layout. The [adventure map](src/adventure.rs) also uses the guide and scouts (8), ground (17), gate (36–37), key (90), chest (92–93), hazards (99) and potion (135). HOS draws its own bitmap text, facing markers and HUD in [the scene renderer](src/scene.rs). Kenney's sample scene is not used. Credit is appreciated, not required by CC0.
 
 ## Maintaining attribution
 

@@ -27,7 +27,13 @@ pub mod ecs;
 mod exception;
 pub mod fs;
 #[cfg(feature = "graphics")]
+mod raster;
+#[cfg(all(feature = "graphics", not(feature = "adventure")))]
 mod graphics;
+#[cfg(feature = "adventure")]
+mod adventure;
+#[cfg(feature = "adventure")]
+mod scene;
 mod interrupt;
 pub mod io;
 pub mod memory;

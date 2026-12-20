@@ -57,6 +57,9 @@ pub enum Action {
   Left,
   /// Positive X.
   Right,
+  /// Use an adjacent object in the adventure world.
+  #[cfg(any(feature = "adventure", test))]
+  Interact,
 }
 
 /// Control events are distinct from recorded simulation actions.
@@ -108,7 +111,7 @@ const WALLS: [Body; 2] = [
   Body { x: 10 * UNIT, y: 12 * UNIT, width: 8 * UNIT, height: UNIT },
 ];
 
-#[cfg(any(feature = "graphics", test))]
+#[cfg(any(all(feature = "graphics", not(feature = "adventure")), test))]
 pub(crate) fn wall(col: i32, row: i32) -> bool {
   let tile = Body::player(col * UNIT, row * UNIT);
   WALLS.iter().any(|wall| tile.overlaps(*wall))
@@ -255,6 +258,8 @@ impl<'a> Game<'a> {
     self.ticks = self.ticks.checked_add(1).ok_or(Error::Ticks)?;
     let velocity = self.world.get_mut::<Velocity>(self.player).unwrap();
     *velocity = match action {
+      #[cfg(any(feature = "adventure", test))]
+      Action::Interact => Velocity(0, 0),
       Action::Idle => Velocity(0, 0), Action::Left => Velocity(-SPEED, 0),
       Action::Right => Velocity(SPEED, 0), Action::Up => Velocity(0, -SPEED),
       Action::Down => Velocity(0, SPEED),

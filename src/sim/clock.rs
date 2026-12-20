@@ -55,6 +55,11 @@ impl Clock {
 
   /// Consume a controller event. A repeated Play does not postpone a deadline.
   pub fn input(&mut self, game: &mut Game<'_>, now: u64, input: Input) -> Result<(), Error> {
+    self.control(now, input, || game.restore(INITIAL))
+  }
+
+  pub(crate) fn control(&mut self, now: u64, input: Input,
+                        reset: impl FnOnce() -> Result<(), Error>) -> Result<(), Error> {
     match input {
       Input::Play if self.deadline.is_none() => {
         self.fraction = HZ - 1;
@@ -63,7 +68,7 @@ impl Clock {
       }
       Input::Play => {}
       Input::Pause => self.pause(),
-      Input::Reset => { self.pause(); game.restore(INITIAL)?; }
+      Input::Reset => { self.pause(); reset()?; }
       Input::Move(action) => {
         if self.len == INPUTS {
           self.rejected = self.rejected.saturating_add(1);
@@ -79,10 +84,15 @@ impl Clock {
   /// Run at most one due step. A counter boundary stops the clock; a step
   /// already completed before scheduling failed remains in the recording.
   pub fn poll(&mut self, game: &mut Game<'_>, now: u64) -> Result<bool, Error> {
+    self.advance(now, |action| game.step(action))
+  }
+
+  pub(crate) fn advance(&mut self, now: u64,
+                        step: impl FnOnce(Action) -> Result<(), Error>) -> Result<bool, Error> {
     let Some(at) = self.deadline else { return Ok(false) };
     if now < at { return Ok(false); }
     let action = if self.len == 0 { Action::Idle } else { self.queue[self.head] };
-    if let Err(error) = game.step(action) { self.pause(); return Err(error); }
+    if let Err(error) = step(action) { self.pause(); return Err(error); }
     if self.len != 0 {
       self.head = (self.head + 1) % INPUTS;
       self.len -= 1;

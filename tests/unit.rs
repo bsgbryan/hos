@@ -35,6 +35,12 @@ mod block;
 mod ecs;
 #[path = "../src/sim.rs"]
 mod sim;
+#[path = "../src/adventure.rs"]
+mod adventure;
+#[path = "../src/scene.rs"]
+mod scene;
+#[path = "../src/raster.rs"]
+mod raster;
 #[path = "../src/graphics.rs"]
 mod graphics;
 #[path = "../src/fs.rs"]

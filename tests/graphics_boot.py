@@ -3,10 +3,13 @@
 
 import hashlib
 import json
+import os
+import select
 import socket
 import subprocess
 import sys
 import time
+from contextlib import contextmanager
 from pathlib import Path
 
 ART = (Path(__file__).resolve().parents[1] / 'src/kenney.bin').read_bytes()
@@ -36,20 +39,38 @@ def world(px, py):
     return b''.join(b''.join(p*3 for p in pixels[i:i+256])*3 for i in range(0, len(pixels), 256))
 
 
-def main(qemu, machine, kernel):
+@contextmanager
+def display(qemu, machine, kernel, disk=None):
     image = Path(kernel).resolve().with_name('screen.ppm')
 
     client, server = socket.socketpair()
     command = [qemu, '-M', machine, '-display', 'none', '-serial', 'stdio', '-kernel', kernel,
                '-chardev', f'socket,id=control,fd={server.fileno()}', '-mon', 'chardev=control,mode=control']
+    if disk is not None:
+        command.extend(['-drive', f'if=sd,format=raw,file={disk}'])
+    log = bytearray()
     with client, server, subprocess.Popen(command, pass_fds=(server.fileno(),), stdin=subprocess.PIPE,
                                          stdout=subprocess.PIPE) as vm, client.makefile('rb') as replies:
         server.close()
         client.settimeout(4)
         try:
-            serial = vm.stdin
-            if serial is None:
-                raise RuntimeError('missing QEMU serial input pipe')
+            serial, output = vm.stdin, vm.stdout
+            if serial is None or output is None:
+                raise RuntimeError('missing QEMU serial pipe')
+            cursor = 0
+
+            def expect(text):
+                nonlocal cursor
+                deadline = time.monotonic() + 6
+                while (pos := log.find(text, cursor)) < 0:
+                    remaining = deadline - time.monotonic()
+                    if remaining <= 0 or not select.select([output], [], [], remaining)[0]:
+                        raise TimeoutError(f'missing {text!r}: {log[-500:]!r}')
+                    chunk = os.read(output.fileno(), 4096)
+                    log.extend(chunk)
+                    if not chunk or b'Kernel Panic!' in log:
+                        raise RuntimeError(log[-500:])
+                cursor = pos + len(text)
 
             def qmp(name, **args):
                 client.sendall(json.dumps({'execute': name, 'arguments': args}).encode() + b'\n')
@@ -64,51 +85,62 @@ def main(qemu, machine, kernel):
                 serial.write(keys)
                 serial.flush()
 
-            def check(x, y, playing=False):
-                expected = world(x, y)
-                deadline = time.monotonic() + 4
-                while time.monotonic() < deadline:
-                    qmp('screendump', filename=str(image))
-                    raw = image.read_bytes()
-                    if raw.startswith(b'P6\n768 624\n255\n'):
-                        frame = raw.split(b'\n', 3)[3]
-                        hud = frame[len(expected):]
-                        if frame.startswith(expected) and len(hud) == 48*768*3:
-                            if playing:
-                                offset = ((200-192)*768 + 5)*9
-                                if hud[offset:offset+3] == b'\x5d\xde\x87':
-                                    return
-                            elif hashlib.sha256(hud).hexdigest() == LEGEND:
-                                return
-                    time.sleep(0.02)
-                raise RuntimeError(f'{machine}: wrong scanout at {x},{y} playing={playing}: {image}')
+            def screen():
+                qmp('screendump', filename=str(image))
+                raw = image.read_bytes()
+                header = b'P6\n768 624\n255\n'
+                if not raw.startswith(header) or len(raw) != len(header) + 768*624*3:
+                    raise RuntimeError(f'{machine}: wrong display geometry: {raw[:20]!r}')
+                return raw[len(header):]
 
             if 'QMP' not in json.loads(replies.readline()):
                 raise RuntimeError('missing QMP greeting')
             qmp('qmp_capabilities')
-            check(16, 16)
-            send(b'gd')
-            check(22, 16, True)
-            send(b'dddddddd')
-            check(40, 16, True)  # Wall begins at x=48, player is eight pixels wide.
-            send(b'p')
-            check(40, 16)
-            send(b'r')
-            check(16, 16)
-            send(b'gwwwwaaaa')
-            check(0, 0, True)
-            send(b'r')
-            check(16, 16)
-            print(f'{machine}: RGB scanout, controls, collision, edges and reset passed')
+            expect(b'HOS ready: UART echo\n')
+            yield send, expect, screen
         finally:
             vm.terminate()
             try:
-                log = vm.communicate(timeout=2)[0]
+                log.extend(vm.communicate(timeout=2)[0])
             except subprocess.TimeoutExpired:
                 vm.kill()
-                log = vm.communicate(timeout=2)[0]
+                log.extend(vm.communicate(timeout=2)[0])
             if b'Kernel Panic!' in log or b'Framebuffer: 768x624 RGB32' not in log:
                 raise RuntimeError(log[-1500:])
+
+
+def main(qemu, machine, kernel):
+    with display(qemu, machine, kernel) as (send, _, screen):
+        def check(x, y, playing=False):
+            expected = world(x, y)
+            deadline = time.monotonic() + 4
+            while time.monotonic() < deadline:
+                frame = screen()
+                hud = frame[len(expected):]
+                if frame.startswith(expected):
+                    if playing:
+                        offset = ((200-192)*768 + 5)*9
+                        if hud[offset:offset+3] == b'\x5d\xde\x87':
+                            return
+                    elif hashlib.sha256(hud).hexdigest() == LEGEND:
+                        return
+                time.sleep(0.02)
+            raise RuntimeError(f'{machine}: wrong scanout at {x},{y} playing={playing}')
+
+        check(16, 16)
+        send(b'gd')
+        check(22, 16, True)
+        send(b'dddddddd')
+        check(40, 16, True)  # Wall begins at x=48, player is eight pixels wide.
+        send(b'p')
+        check(40, 16)
+        send(b'r')
+        check(16, 16)
+        send(b'gwwwwaaaa')
+        check(0, 0, True)
+        send(b'r')
+        check(16, 16)
+        print(f'{machine}: RGB scanout, controls, collision, edges and reset passed')
 
 
 if __name__ == '__main__':

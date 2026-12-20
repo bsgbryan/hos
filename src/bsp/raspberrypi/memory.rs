@@ -39,6 +39,7 @@ use core::cell::UnsafeCell;
 unsafe extern "Rust" {
   static __boot_core_stack_start: u8;
   static __boot_core_stack_end_exclusive: u8;
+  static __worker_base: u8;
   static __kernel_end: u8;
   static __bss_start: u8;
   static __code_start:         UnsafeCell<()>;
@@ -77,6 +78,8 @@ pub(super) mod map {
     pub const END_INCLUSIVE:    usize = 0xFF84_FFFF;
   }
 }
+
+pub(crate) fn worker_base() -> usize { &raw const __worker_base as usize }
 
 pub(crate) fn kernel_end() -> usize { &raw const __kernel_end as usize }
 

@@ -213,9 +213,9 @@ nm: $(KERNEL_ELF)
 ##------------------------------------------------------------------------------
 ## Testing targets
 ##------------------------------------------------------------------------------
-.PHONY: test test_unit test_diagnostics test_boot test_exceptions test_timers test_scheduler test_memory
+.PHONY: test test_unit test_diagnostics test_boot test_exceptions test_timers test_scheduler test_memory test_smp
 
-test: test_unit test_diagnostics test_boot test_exceptions test_timers test_scheduler test_memory
+test: test_unit test_diagnostics test_boot test_exceptions test_timers test_scheduler test_memory test_smp
 
 test_diagnostics:
 	@python3 tests/bsp_diagnostics.py -v
@@ -227,6 +227,12 @@ test_unit:
 
 test_boot: $(KERNEL_BIN)
 	@python3 tests/boot.py $(QEMU_BINARY) $(TEST_MACHINE) $(KERNEL_BIN) normal
+
+SMP_DIR = target/smp-test/$(BSP)
+test_smp:
+	@RUSTFLAGS="$(RUSTFLAGS_PEDANTIC)" $(RUSTC_CMD) --target-dir $(SMP_DIR) --features smp_test
+	@$(OBJCOPY_CMD) $(SMP_DIR)/$(TARGET)/release/kernel $(SMP_DIR)/kernel8.img
+	@python3 tests/boot.py $(QEMU_BINARY) $(TEST_MACHINE) $(SMP_DIR)/kernel8.img smp
 
 MEMORY_DIR = target/memory-test/$(BSP)
 test_memory:

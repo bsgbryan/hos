@@ -63,6 +63,7 @@ with tempfile.TemporaryDirectory() as trace_dir, subprocess.Popen(
         elapsed = expect(rb'Kernel init: ([0-9]+) ns').group(1)
         expect(b'Current privilege level: EL1')
         expect(b'MMU, caches and boot stack verified')
+        expect(b'SMP: online mask 0xf, worker stacks verified')
         source = {'memory': b'FDT', 'fallback': b'none'}.get(mode, b'ATAG')
         counts = expect(b'Memory: ' + source + rb' \| (\d+) free, (\d+) reserved \(64 KiB frames\) \| guard verified')
         free, reserved = map(int, counts.groups())
@@ -95,6 +96,15 @@ with tempfile.TemporaryDirectory() as trace_dir, subprocess.Popen(
                 expect(b'^' + re.escape(sent.replace(b'\r', b'\n')))
             if pending or select.select([vm.stdout], [], [], 0.02)[0]:
                 raise RuntimeError('Unexpected extra serial output after echo')
+        elif mode == 'smp':
+            expect(b'SMP: three concurrent leases released and jobs resumed')
+            expect(b'SMP: targeted relay 0 -> 1 -> 2 -> 3 verified')
+            expect(b'HOS ready: UART echo\n')
+            if vm.stdin is None:
+                raise RuntimeError('QEMU stdin pipe is unavailable')
+            vm.stdin.write(b'M')
+            vm.stdin.flush()
+            expect(b'^M')
         elif mode == 'fallback':
             expect(b'Memory: empty fallback verified')
             expect(b'HOS ready: UART echo\n')
@@ -155,11 +165,18 @@ with tempfile.TemporaryDirectory() as trace_dir, subprocess.Popen(
         except subprocess.TimeoutExpired:
             vm.kill()
             vm.wait(timeout=2)
-    if mode in ('normal', 'timers', 'scheduler'):
+    if mode in ('normal', 'timers', 'scheduler', 'smp'):
         trace = (Path(trace_dir) / 'qemu.log').read_bytes()
         if not re.search(rb'\bwfi\b', trace):
             raise RuntimeError('No WFI in the executed instruction blocks')
         irqs = trace.count(b'[IRQ] on CPU 0')
+        for core in (1, 2, 3):
+            count = trace.count(f'[IRQ] on CPU {core}'.encode())
+            expected = 2 if mode == 'smp' else 0
+            if count != expected:
+                raise RuntimeError(f'Expected {expected} IPIs on CPU {core}, got {count}')
+        if mode == 'smp' and irqs != 2:
+            raise RuntimeError(f'Expected one timer and one UART IRQ on CPU 0, got {irqs}')
         if mode == 'scheduler' and irqs != 3:
             raise RuntimeError(f'Expected one tied deadline and two UART IRQs, got {irqs}')
         # Four one-shot deadlines (including the intermediate alarm) and two UART IRQs.

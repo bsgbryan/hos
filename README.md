@@ -6,11 +6,31 @@ Head over to the [Wiki](https://github.com/bsgbryan/hos/wiki) for info and/or if
 
 # Status
 
-HOS runs a cooperative, tickless scheduler with an interrupt-driven UART echo task. The Pi 3 and 4 images have been tested in QEMU, not yet on physical boards. `make qemu` starts the existing Docker-based Pi 3 session.
+HOS runs a cooperative, tickless scheduler on core 0 and three independently sleeping workers on cores 1–3. The Pi 3 and 4 images have been tested in QEMU, not yet on physical boards. `make qemu` starts the existing Docker-based Pi 3 session.
+
+## Multicore execution
+
+Core 0 alone clears BSS and constructs the page tables. Before enabling the null guard it releases secondary cores via the Raspberry Pi firmware spin table (`0xe0`, `0xe8`, `0xf0`), followed by `DSB` and `SEV`. This requires the Pi 3/4 single-cluster, coherent EL2 spin-table boot environment, not PSCI. Each worker enters EL1 on its own 64 KiB stack, installs vectors and enables translation and caches using the same immutable tables. The linker reserves a 64 KiB guard below each stack, for 384 KiB total address space after BSS, without adding stack bytes to the image.
+
+Workers wait for the boot core's distributor setup before enabling local IRQs. Each checks its live SP, stack translations and guard faults before publishing its bit in `smp::online_mask()`. Core 0 waits up to half a second for `0xf`, then continues with whichever cores are online. A late worker can still join. Core 0 remains the sole owner of the UART and alarm scheduler; worker attempts to schedule alarms return `TimerError::WrongCore`. Reading the architectural counter is supported on every core.
+
+```rust
+// One bounded turn per invocation. Returning Some yields behind queued peers.
+fn process_chunk(core: usize, remaining: usize) -> Option<usize> {
+  process_one_chunk(core, remaining);
+  remaining.checked_sub(1)
+}
+
+smp::submit(2, process_chunk, 7)?; // eight turns pinned to core 2
+```
+
+`submit` accepts a function pointer and a word of state; it returns `InvalidCore`, `Offline` or `Full` instead of silently dropping work. Each worker has a FIFO for 16 jobs including its current turn. Callbacks run with IRQs enabled and without a queue lock. They must return promptly; there is no preemption, migration or work stealing. Use atomics or synchronized storage to publish results. Do not use the boot console from a worker.
+
+Only an idle-to-runnable transition sends a targeted interrupt: local mailbox 0 on Pi 3, GICv2 SGI 1 on Pi 4. A worker masks IRQs across its final queue check and `WFI`; the queue lock is released before sleeping. A pending IPI wakes it even in this window. There is no periodic tick or broadcast on the work path. Shared frame allocation and each queue use separate acquire/release spinlocks. Keep critical sections short and never block while holding one.
 
 ## Memory management
 
-HOS preserves the firmware handoff in `x0` and reads it before enabling translation. The first 64 KiB page is then unmapped as a null and downward stack guard. The shared stack spans `0x10000..0x80000` (448 KiB); code starts at `0x80000`. EL1 checks both read and write translation faults at the guard, as well as live stack, code, BSS and device mappings. A guard cannot catch a stack pointer that skips over it or guarantee a usable exception stack after overflow.
+HOS preserves the firmware handoff in `x0` and reads it before enabling translation. The first 64 KiB page is then unmapped as a null and downward stack guard. The boot stack spans `0x10000..0x80000` (448 KiB); code starts at `0x80000`. EL1 checks both read and write translation faults at the guard, as well as live stack, code, BSS and device mappings. A guard cannot catch a stack pointer that skips over it or guarantee a usable exception stack after overflow.
 
 **RAM discovery.** The 4 GiB address window is not a RAM-size estimate. HOS accepts complete 64 KiB pages in reported ARM RAM below the BSP peripheral base (`0x3f000000` on Pi 3, `0xfe000000` on Pi 4). It rounds reservations outward, counts overlapping pages once, and excludes everything through the page-aligned kernel end, including BSS and translation tables. Available frames are identity mapped, writable and execute-never. Unreported and firmware-reserved RAM stays unmapped. The kernel and the BSP device ranges keep their own mappings.
 
@@ -26,7 +46,7 @@ HOS preserves the firmware handoff in `x0` and reads it before enabling translat
 | `memory::arena::Arena<N>` | `alloc(bytes, alignment)` lends disjoint mutable slices or returns `None` without advancing. Size must be positive and alignment a power of two. Exclusive `reset()` reclaims all bytes without clearing them. | Inline bytes, O(1) allocation and reset |
 | `memory::alloc_frame()` | After initialization, returns `Option<Frame>`. `address()` exposes the address, not an initialized Rust reference. Keep the guard alive during use. Drop returns the frame; contents are not cleared. | 8 KiB free bitmap, bounded search from the earliest candidate word, O(1) release |
 
-Pools and arenas are local, not `Sync`. Frame operations mask local IRQs on the boot core. Forgetting a pool or frame guard leaks its allocation. `stats()` reports capacity, current use, peak and failed requests in slots or bytes (including arena padding). `memory::frame_stats()` also reports free and reserved frame counts. Reserved counts cover only complete reported frames below the peripheral limit, not absent RAM or memory above that limit.
+Pools and arenas are local, not `Sync`. Frame operations mask local IRQs on the calling core and serialize access across cores. Forgetting a pool or frame guard leaks its allocation. `stats()` reports capacity, current use, peak and failed requests in slots or bytes (including arena padding). `memory::frame_stats()` also reports free and reserved frame counts. Reserved counts cover only complete reported frames below the peripheral limit, not absent RAM or memory above that limit.
 
 ## Cooperative tasks
 
@@ -60,11 +80,11 @@ Task budgets are **diagnostic, not preemptive**. `scheduler.tasks[id].stats` rec
 
 ## UART interrupts and idle
 
-Only core 0 runs. The Pi 3 routes BCM peripheral IRQ 57 through the local GPU interrupt route. The Pi 4 uses GIC-400 SPI 121 (interrupt ID 153). The kernel takes ownership of the controller, routes UART and physical timer interrupts and unmasks only IRQs at EL1. Debug, SError and FIQ stay masked.
+Only core 0 services peripheral interrupts. The Pi 3 routes BCM peripheral IRQ 57 through the local GPU interrupt route. The Pi 4 uses GIC-400 SPI 121 (interrupt ID 153). The kernel takes ownership of the controller, routes UART and physical timer interrupts and unmasks only IRQs at EL1. Debug, SError and FIQ stay masked.
 
 PL011 receive and receive-timeout interrupts move up to 32 bytes per handler into a static 256-byte queue. On overflow the oldest queued bytes are retained and new input is discarded. The handler never waits for input or prints. The echo task converts carriage return to newline and processes at most 16 characters per turn with a 1 ms budget. If TX is full, it retains the unsent character and retries after one 8N1 frame (11 µs at 921600 baud) or an earlier notification. Boot and panic diagnostics still use synchronous TX.
 
-When no tasks are ready, the foreground masks local IRQs across the bitmap check and `WFI`. An IRQ that arrives during this window stays pending and wakes the CPU. Restoring the IRQ mask lets the handler run before the next check. This protocol assumes one active core, not multicore mutual exclusion.
+When no tasks are ready, the foreground masks local IRQs across the bitmap check and `WFI`. An IRQ that arrives during this window stays pending and wakes the CPU. Restoring the IRQ mask lets the handler run before the next check. Local IRQ masking is not a substitute for cross-core mutual exclusion.
 
 ## Tickless time and deadlines
 
@@ -107,7 +127,8 @@ make test_diagnostics  # Cargo BSP selection checks, no QEMU required
 make test_timers       # Separate one-shot timer image (default Pi 3; BSP=rpi4 for Pi 4)
 make test_scheduler    # Three cooperative tasks, UART and shared timer wakeups
 make test_memory       # Synthetic FDT and unsupported-handoff boots
-make test BSP=rpi3     # Host tests, BSP checks, boot, exceptions, timers, scheduler and memory
+make test_smp          # Concurrent frame ownership, cooperative yields and targeted IPIs
+make test BSP=rpi3     # Host tests, BSP checks, boot, exceptions, timers, scheduler, memory and SMP
 make test BSP=rpi4     # Same checks for the Pi 4
 ```
 
@@ -121,6 +142,8 @@ make test BSP=rpi4     # Same checks for the Pi 4
 
 `make test_memory` uses a separate image under `target/memory-test/`. A two-byte `no-map` reservation crosses a frame boundary. The test probes both invalid translations, their mapped neighbors and the DTB, writes and reads both ends of an owned frame, checks reuse and exercises pool and arena allocation. A second boot adds an unsupported ATAG after a valid memory record and verifies zero capacity, an unmapped first unused page and continued UART readiness.
 
+`make test_smp` builds under `target/smp-test/`. Three workers simultaneously hold distinct frame leases, reject timer registration, release their frames and resume yielded work. After an idle interval, a relay runs on cores 1, 2 and 3 in order. The test checks exactly two IRQs per worker, one timer and one UART IRQ on core 0, and live serial echo. Normal, timer and scheduler tests reject unexpected worker IRQs. All boot scenarios require the full online mask and verified stack guards.
+
 `Kernel init` measures elapsed architectural counter time from just after vector setup through MMU, driver and boot checks, before diagnostic output. It excludes firmware, assembly startup and serial printing. QEMU timings are not hardware benchmarks. Discovery uses firmware reports, not a physical RAM test or a measurement of worst-case stack usage.
 
 ### Physical UART smoke test (pending)
@@ -128,7 +151,7 @@ make test BSP=rpi4     # Same checks for the Pi 4
 1. Run `make all BSP=rpi3` or `make all BSP=rpi4`. Copy the resulting root `kernel8.img` to a compatible Raspberry Pi firmware boot partition. Keep the matching firmware and board device tree.
 2. Configure 64-bit boot and PL011 in `config.txt`: `arm_64bit=1`, `kernel=kernel8.img`, `enable_uart=1`, `init_uart_clock=48000000` (one setting per line). On Pi 4, use `enable_gic=1` for GIC routing. The bootstrap expects entry at EL2 and load address `0x80000`.
 3. With power off, connect a **3.3 V** USB serial adapter: pin 6 to GND, pin 8 (TX) to adapter RX, pin 10 (RX) to adapter TX. Leave adapter power disconnected. Open the serial port at **921600 baud, 8N1**, no flow control or local echo, then power the Pi separately.
-4. Check the board name, EL1, verification message, `Memory: FDT` with a plausible nonzero free count, `IRQ: Unmasked` and `HOS ready: UART echo`. Type `HOS42` and Return; expect one echo and a newline. Pause, then send another single byte to check wakeup. Record `Kernel init` over repeated cold boots for a board-specific baseline.
+4. Check the board name, EL1, `SMP: online mask 0xf`, verification message, `Memory: FDT` with a plausible nonzero free count, `IRQ: Unmasked` and `HOS ready: UART echo`. Type `HOS42` and Return; expect one echo and a newline. Pause, then send another single byte to check wakeup. Record `Kernel init` over repeated cold boots for a board-specific baseline.
 
 # Setup
 

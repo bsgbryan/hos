@@ -37,7 +37,7 @@ struct MemoryManagementUnit;
 /// AT probes permissions without reading or writing the target (including MMIO).
 pub fn verify_translation(addr: usize, mapping: crate::common::BootMapping) -> Result<(), &'static str> {
   let (read, write): (u64, u64);
-  // SAFETY: boot core at EL1, interrupts masked; PAR_EL1 is scratch here.
+  // SAFETY: executing core at EL1, interrupts masked; PAR_EL1 is scratch here.
   unsafe {
     core::arch::asm!(
       "at s1e1r, {addr}", "isb", "mrs {read}, par_el1",
@@ -80,6 +80,32 @@ impl<const AS_SIZE: usize> memory::mmu::AddressSpace<AS_SIZE> {
 }
 
 impl MemoryManagementUnit {
+  fn activate(&self, base: u64) -> Result<(), MMUEnableError> {
+    TTBR0_EL1.set_baddr(base);
+
+    self.configure_translation_control();
+
+    // Force all previous changes to be seen before the MMU is enabled
+    barrier::isb(barrier::SY);
+
+    // Enable the MMU and turn on data and instruction caching
+    SCTLR_EL1.modify(
+      SCTLR_EL1::M::Enable
+      +
+      SCTLR_EL1::C::Cacheable
+      +
+      SCTLR_EL1::I::Cacheable
+    );
+
+    // Force the MMU init to complete before next instruction
+    barrier::isb(barrier::SY);
+
+    if !SCTLR_EL1.matches_all(SCTLR_EL1::M::Enable + SCTLR_EL1::C::Cacheable + SCTLR_EL1::I::Cacheable) {
+      return Err(MMUEnableError::Other("MMU or caches not enabled"));
+    }
+    Ok(())
+  }
+
   /// Serup function for the MAIR_EL1 register
   fn set_up_mair(&self) {
     // Define the memory types being mapped
@@ -143,31 +169,21 @@ impl memory::mmu::interface::MMU for MemoryManagementUnit {
     let tables = unsafe { &mut *tables_ptr };
     unsafe { tables.populate_tt_entries(frames) }.map_err(MMUEnableError::Other)?;
     barrier::dsb(barrier::SY);
-    TTBR0_EL1.set_baddr(tables.phys_base_address());
-
-    self.configure_translation_control();
-
-    // Force all previous changes to be seen before the MMU is enabled
-    barrier::isb(barrier::SY);
-
-    // Enable the MMU and turn on data and instruction caching
-    SCTLR_EL1.modify(
-      SCTLR_EL1::M::Enable
-      +
-      SCTLR_EL1::C::Cacheable
-      +
-      SCTLR_EL1::I::Cacheable
-    );
-
-    // Force the MMU init to complete before next instruction
-    barrier::isb(barrier::SY);
-
-    if !SCTLR_EL1.matches_all(SCTLR_EL1::M::Enable + SCTLR_EL1::C::Cacheable + SCTLR_EL1::I::Cacheable) {
-      return Err(MMUEnableError::Other("MMU or caches not enabled"));
-    }
-    Ok(())
+    let base = tables.phys_base_address();
+    // The spin table becomes inaccessible once the null guard goes live.
+    unsafe { bsp::cpu::release_workers() };
+    self.activate(base)
   }
 
   #[inline(always)]
   fn is_enabled(&self) -> bool { SCTLR_EL1.matches_all(SCTLR_EL1::M::Enable) }
+}
+
+/// # Safety
+/// Once per secondary at EL1, after core 0 has published immutable tables.
+pub(crate) unsafe fn enable_worker_mmu() -> Result<(), MMUEnableError> {
+  let ptr = &raw const KERNEL_TABLES;
+  let tables = unsafe { &*ptr };
+  MMU.set_up_mair();
+  MMU.activate(tables.phys_base_address())
 }

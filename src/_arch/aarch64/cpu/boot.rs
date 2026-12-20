@@ -32,21 +32,30 @@ global_asm!(
 /// - Exception return from EL2 must continue excution in EL1 with `kernel_init`
 #[unsafe(no_mangle)]
 pub unsafe extern "C" fn _start_rust(phys_boot_core_stack_end_exclusive_addr: u64, firmware: usize) -> ! {
-  unsafe { prepare_el2_to_el1_transition(phys_boot_core_stack_end_exclusive_addr); }
+  unsafe { prepare_el2_to_el1_transition(phys_boot_core_stack_end_exclusive_addr, crate::kernel_init); }
 
   // Use `eret` to "return" to EL1
   // This results in execution of `kernel_init` in EL1
   unsafe { core::arch::asm!("eret", in("x0") firmware, options(noreturn)) }
 }
 
+// The assembly entry selects a private stack and passes its core ID in x1.
+#[unsafe(no_mangle)]
+unsafe extern "C" fn _worker_rust(stack: u64, core: usize) -> ! {
+  unsafe {
+    prepare_el2_to_el1_transition(stack, crate::smp::worker_entry);
+    core::arch::asm!("eret", in("x0") core, options(noreturn))
+  }
+}
+
 /// Prepares the transition EL2 -> EL1
 /// 
 /// # Safety
 /// 
-/// - The boot core has zeroed `.bss` and installed its stack; all other cores are parked
+/// - The boot core has zeroed `.bss` and this core owns its stack
 /// - The hardware state of EL1 must be prepared in a sound way
 #[inline(always)]
-unsafe fn prepare_el2_to_el1_transition(phys_boot_core_stack_end_exclusive_addr: u64) {
+unsafe fn prepare_el2_to_el1_transition(stack: u64, entry: extern "C" fn(usize) -> !) {
   // Enable timer counter registers for EL1
   CNTHCTL_EL2.write(
     CNTHCTL_EL2::EL1PCEN::SET
@@ -70,10 +79,10 @@ unsafe fn prepare_el2_to_el1_transition(phys_boot_core_stack_end_exclusive_addr:
     SPSR_EL2::M::EL1h,
   );
 
-  // 2. Let the link register point to `kernel_init`
-  ELR_EL2.set(crate::kernel_init as *const () as u64);
+  // 2. Choose the EL1 entry for this core.
+  ELR_EL2.set(entry as *const () as u64);
 
   // 3. Setup SP_EL1 (stack pointer) - which will be used by EL1 once we "return" to it
   //    Since there are no plans to ever return to EL2 we use re-use EL2's stack for EL1
-  SP_EL1.set(phys_boot_core_stack_end_exclusive_addr);
+  SP_EL1.set(stack);
 }

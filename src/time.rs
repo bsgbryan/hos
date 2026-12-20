@@ -39,9 +39,10 @@ pub(crate) fn handle_irq() {
   crate::runtime::wake_tasks(ready);
 }
 
-/// Exclusive ownership of a slot. Dropping an alarm cancels it and frees the slot.
+/// A boot-core-only slot. The marker prevents sending or sharing it with workers.
+/// Dropping an alarm cancels it and frees the slot.
 #[must_use = "dropping the alarm cancels it"]
-pub struct Alarm { id: usize }
+pub struct Alarm { id: usize, local: core::marker::PhantomData<*mut ()> }
 
 impl Alarm {
   /// True after the deadline has been delivered; this does not consume the alarm.
@@ -87,10 +88,11 @@ impl TimeManager {
   }
 
   pub(crate) fn schedule_wake(&self, at: u64, bit: u64) -> Result<Alarm, TimerError> {
+    deadline::check_owner(crate::smp::current_core())?;
     Local.with_masked(|| DEADLINES.lock(|queue| {
       let id = queue.schedule(self.now(), at, arch_time::program)?;
       if bit != 0 { crate::runtime::wake_tasks(queue.subscribe(id, bit)); }
-      Ok(Alarm { id })
+      Ok(Alarm { id, local: core::marker::PhantomData })
     }))
   }
 

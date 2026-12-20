@@ -3,6 +3,12 @@
 use crate::deadline::{Deadlines, TimerError::*, after, ticks};
 use std::{num::NonZeroU32, time::Duration};
 
+#[test]
+fn only_the_boot_core_can_manage_alarms() {
+  assert_eq!(crate::deadline::check_owner(0), Ok(()));
+  for core in [1, 2, 3, usize::MAX] { assert_eq!(crate::deadline::check_owner(core), Err(WrongCore)); }
+}
+
 fn hz(value: u32) -> NonZeroU32 { NonZeroU32::new(value).unwrap() }
 
 fn unchanged(next: Option<u64>) { panic!("Unexpected comparator write: {next:?}"); }

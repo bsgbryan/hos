@@ -1,6 +1,6 @@
 // SPDX-License-Identifier: MIT OR Apache-2.0
 
-//! Single-core interrupt dispatch and event waits.
+//! Per-core interrupt dispatch and event waits.
 
 pub trait InterruptController {
   /// Called once while local IRQs are still masked.
@@ -29,7 +29,7 @@ pub trait LocalIrq {
     f()
   }
 
-  /// The producer runs only in an IRQ on this core. An IRQ arriving between
+  /// Remote producers must also send a local IRQ. An IRQ arriving between
   /// the empty check and WFI stays pending, wakes WFI, then runs on unmask.
   fn wait_for<T>(&self, mut take: impl FnMut() -> Option<T>) -> T where Self: Sized {
     assert!(!self.masked(), "Blocking wait requires enabled IRQs");

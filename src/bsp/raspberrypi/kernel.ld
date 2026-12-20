@@ -67,7 +67,12 @@ SECTIONS {
     .got : { *(.got*) }
     ASSERT(SIZEOF(.got) == 0, "Relocation support not expected")
 
-    __kernel_end = ALIGN(PAGE_SIZE);
+    /* Core n owns the nth pair: invalid guard followed by a downward stack. */
+    .worker_stacks(NOLOAD) : ALIGN(PAGE_SIZE) {
+        __worker_base = .;
+        . += 3 * 2 * PAGE_SIZE;
+    } :segment_data
+    __kernel_end = .;
 
     /DISCARD/ : { *(.comment*) }
 }

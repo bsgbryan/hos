@@ -36,7 +36,7 @@ _start:
 	mrs x0, CurrentEL
 	cmp x0, {CONST_CURRENTEL_EL2}
 	b.ne .L_parking_loop
-	// Only proceed on the boot core (for now). Park it otherwise
+	// Only core 0 clears BSS. Workers enter via the firmware spin table.
 	mrs x1, MPIDR_EL1
 	and x1, x1, {CONST_CORE_ID_MASK}
 	ldr x2, BOOT_CORE_ID // provided by bsp/__board_name__/cpu.rs
@@ -81,3 +81,22 @@ _start:
 .size	_start, . - _start
 .type	_start, function
 .global	_start
+
+.global _worker_start
+.type _worker_start, function
+_worker_start:
+    msr daifset, #15
+    mrs x0, CurrentEL
+    cmp x0, {CONST_CURRENTEL_EL2}
+    b.ne .L_parking_loop
+    mrs x1, MPIDR_EL1
+    and x1, x1, #0xff
+    cbz x1, .L_parking_loop
+    cmp x1, #3
+    b.hi .L_parking_loop
+    dsb sy
+    ADR_REL x0, __worker_base
+    add x0, x0, x1, lsl #17 // guard + stack = 128 KiB per worker
+    mov sp, x0
+    b _worker_rust
+.size _worker_start, . - _worker_start

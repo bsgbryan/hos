@@ -22,7 +22,7 @@ use core::{
 
 use crate::common;
 
-pub use arch_mmu::{mmu, verify_translation};
+pub(crate) use arch_mmu::{mmu, verify_translation, enable_worker_mmu};
 
 /// MMU enable errors variants
 #[derive(Debug)]
@@ -211,7 +211,10 @@ impl<const NUM_SPECIAL_RANGES:usize> KernelVirtualLayout<{ NUM_SPECIAL_RANGES }>
       }
     }
 
-    Ok(frames.maps_ram(virt_addr, crate::bsp::memory::kernel_end()).then_some((virt_addr, AttributeFields::default())))
+    let base = crate::bsp::memory::worker_base();
+    if crate::smp::is_guard(base, virt_addr) { return Ok(None); }
+    Ok(frames.maps_ram(virt_addr, crate::bsp::memory::kernel_end())
+      .then_some((virt_addr, AttributeFields::default())))
   }
 
   /// Print the memory layout

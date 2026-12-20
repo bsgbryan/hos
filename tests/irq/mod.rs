@@ -1,5 +1,7 @@
 // SPDX-License-Identifier: MIT OR Apache-2.0
 
+mod ipi;
+
 use crate::{
   controllers::{Registers, bcm::Bcm, gic::Gic},
   interrupt::{InterruptController, LocalIrq},

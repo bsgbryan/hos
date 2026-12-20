@@ -27,6 +27,8 @@ pub fn enable_irqs() {
 }
 
 pub fn handle_irq() -> Result<(), u32> {
+  let core = crate::smp::current_core();
+  if core != 0 { return super::handle_worker_irq(core); }
   controller().dispatch(|| {
     if PL011_UART.handle_rx_irq() { crate::runtime::wake_console(); }
   }, crate::time::handle_irq)

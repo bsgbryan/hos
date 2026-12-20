@@ -12,12 +12,12 @@ use crate::{
   bsp::memory::{kernel_end, RAM_LIMIT},
   exception::asynchronous::Local,
   interrupt::LocalIrq,
-  synchronization::{BootLock, interface::Mutex},
+  synchronization::{SpinLock, interface::Mutex},
 };
 pub(crate) use physical::Frames;
 pub use physical::{FRAME_SIZE, FrameStats};
 
-static FRAMES: BootLock<Option<Frames>> = BootLock::new(None);
+static FRAMES: SpinLock<Option<Frames>> = SpinLock::new(None);
 
 /// # Safety
 /// Called once before translation, with the bootloader's readable metadata pointer.
@@ -55,7 +55,7 @@ impl Drop for Frame {
 /// Claim one frame after memory initialization, or return `None` on exhaustion.
 pub fn alloc_frame() -> Option<Frame> { with_frames(Frames::take).map(Frame) }
 
-/// Snapshot of the boot core's frame allocator after memory initialization.
+/// Snapshot of the shared frame allocator after memory initialization.
 pub fn frame_stats() -> FrameStats { with_frames(|frames| frames.stats) }
 
 #[cfg(feature = "memory_test")]

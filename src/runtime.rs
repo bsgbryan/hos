@@ -1,6 +1,6 @@
 // SPDX-License-Identifier: MIT OR Apache-2.0
 
-//! Statically composed, single-core cooperative runtime.
+//! Statically composed, boot-core cooperative runtime.
 
 mod scheduler;
 mod echo;

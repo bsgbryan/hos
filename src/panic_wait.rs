@@ -15,13 +15,12 @@ fn panic_prevent_reenter() {
 
     static PANIC_IN_PROGRESS: AtomicBool = AtomicBool::new(false);
 
-    if !PANIC_IN_PROGRESS.load(Ordering::Relaxed) {
-        PANIC_IN_PROGRESS.store(true, Ordering::Relaxed);
-
-        return;
+    // Exclusive atomics require normal memory. Before translation there is no
+    // initialized console to report through, so park rather than fault again.
+    use crate::memory::mmu::interface::MMU;
+    if !crate::memory::mmu::mmu().is_enabled() || PANIC_IN_PROGRESS.swap(true, Ordering::Relaxed) {
+        cpu::wait_forever();
     }
-
-    cpu::wait_forever()
 }
 
 #[panic_handler]

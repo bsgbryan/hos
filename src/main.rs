@@ -23,6 +23,7 @@ pub mod memory;
 mod panic_wait;
 mod print;
 mod runtime;
+pub mod smp;
 mod synchronization;
 pub mod time;
 
@@ -52,6 +53,7 @@ extern "C" fn kernel_init(firmware: usize) -> ! {
   let uart = console::console();
   uart.clear_rx();
   bsp::driver::enable_irqs();
+  let online = smp::start();
   exception::asynchronous::Local.unmask();
   let elapsed = time::time_manager().uptime() - start;
 
@@ -60,12 +62,20 @@ extern "C" fn kernel_init(firmware: usize) -> ! {
   info!("Kernel init: {} ns", elapsed.as_nanos());
   info!("Current privilege level: {}", name);
   info!("MMU, caches and boot stack verified");
+  if online == smp::ALL_ONLINE {
+    info!("SMP: online mask {:#x}, worker stacks verified", online);
+  } else {
+    warn!("SMP: startup timed out, online mask {:#x}", online);
+  }
   let stats = memory::frame_stats();
   info!("Memory: {} | {} free, {} reserved (64 KiB frames) | guard verified", source, stats.free, stats.reserved);
   bsp::memory::mmu::virt_mem_layout().print_layout();
   exception::asynchronous::print_state();
   info!("Architectural timer resolution: {} ns", time::time_manager().resolution().as_nanos());
   driver::driver_manager().enumerate();
+
+  #[cfg(feature = "smp_test")]
+  smp::test_workers();
 
   #[cfg(feature = "memory_test")]
   memory::test_memory(firmware);

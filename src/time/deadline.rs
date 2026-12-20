@@ -5,10 +5,16 @@ use core::{num::NonZeroU32, time::Duration};
 /// A deadline could not be represented or stored.
 #[derive(Debug, Eq, PartialEq)]
 pub enum TimerError {
+  /// Only core zero owns the physical alarm queue.
+  WrongCore,
   /// All alarm slots are owned, including completed but unconsumed alarms.
   Full,
   /// The requested interval or its absolute counter value is out of range.
   OutOfRange,
+}
+
+pub fn check_owner(core: usize) -> Result<(), TimerError> {
+  if core == 0 { Ok(()) } else { Err(TimerError::WrongCore) }
 }
 
 /// Round up once, outside the IRQ path. Both fractional factors fit in u32.

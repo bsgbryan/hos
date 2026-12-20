@@ -39,6 +39,21 @@ mod time;
 mod common;
 #[path = "../src/synchronization.rs"]
 mod synchronization;
+#[path = "../src/smp.rs"]
+mod smp;
+
+#[test]
+fn shared_lock_serializes_updates_and_releases_after_unwind() {
+  let lock = synchronization::SpinLock::new(0);
+  std::thread::scope(|scope| {
+    for _ in 0..4 {
+      scope.spawn(|| for _ in 0..1000 { lock.lock(|value| *value += 1); });
+    }
+  });
+  assert!(std::panic::catch_unwind(AssertUnwindSafe(|| lock.lock(|_| panic!("test")))).is_err());
+  assert_eq!(lock.lock(|v| *v), 4000);
+}
+
 
 // Exercise the real driver manager without a serial device on the host.
 use std::println as info;

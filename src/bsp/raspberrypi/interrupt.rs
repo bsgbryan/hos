@@ -1,6 +1,6 @@
 // SPDX-License-Identifier: MIT OR Apache-2.0
 
-//! Boot-core interrupt controllers. The register backend is substituted in host tests.
+//! Boot-core interrupt controllers and targeted worker IPIs.
 
 use crate::interrupt::InterruptController;
 
@@ -21,12 +21,32 @@ impl Registers for Mmio {
   fn sync(&self) { aarch64_cpu::asm::barrier::dsb(aarch64_cpu::asm::barrier::SY); }
 }
 
+#[cfg(all(not(test), feature = "bsp_rpi3"))]
+use bcm::Bcm as Controller;
+#[cfg(all(not(test), feature = "bsp_rpi4"))]
+use gic::Gic as Controller;
+
 #[cfg(not(test))]
-pub(super) fn controller() -> impl InterruptController {
-  #[cfg(feature = "bsp_rpi3")]
-  { bcm::Bcm(Mmio) }
-  #[cfg(feature = "bsp_rpi4")]
-  { gic::Gic(Mmio) }
+pub(super) fn controller() -> impl InterruptController { Controller(Mmio) }
+
+/// Run on the worker with IRQs masked before advertising it as ready.
+#[cfg(not(test))]
+pub(crate) fn enable_worker(core: usize) { Controller(Mmio).enable_worker(core); }
+
+#[cfg(not(test))]
+pub(crate) fn send_ipi(core: usize) { Controller(Mmio).send_ipi(core); }
+
+#[cfg(not(test))]
+pub(crate) fn handle_worker_irq(core: usize) -> Result<(), u32> {
+  Controller(Mmio).handle_worker_irq(core)
+}
+
+fn check_worker(core: usize) { assert!((1..=3).contains(&core), "invalid worker core"); }
+
+fn notify(io: &impl Registers, addr: usize, value: u32) {
+  io.sync(); // Publish work before ringing the doorbell.
+  io.write(addr, value);
+  io.sync();
 }
 
 #[cfg(any(test, feature = "bsp_rpi3"))]
@@ -43,7 +63,43 @@ pub(super) mod bcm {
   const ENABLE_2: usize = BASE + 0x14;
   const UART: u32 = 1 << (57 - 32);
 
+  const CORE0_MAILBOX_CONTROL: usize = 0x4000_0050;
+  const CORE0_MAILBOX0_SET: usize = 0x4000_0080;
+  const CORE0_MAILBOX0_CLEAR: usize = 0x4000_00c0;
+  const MAILBOX0_IRQ: u32 = 1 << 4;
+
   pub struct Bcm<R>(pub R);
+
+  impl<R: Registers> Bcm<R> {
+    pub(crate) fn enable_worker(&self, core: usize) {
+      check_worker(core);
+      self.0.write(CORE0_TIMER_CONTROL + 4 * core, 0);
+      self.0.write(CORE0_MAILBOX0_CLEAR + 16 * core, u32::MAX);
+      self.0.sync();
+      self.0.write(CORE0_MAILBOX_CONTROL + 4 * core, 1);
+      self.0.sync();
+    }
+
+    pub(crate) fn send_ipi(&self, core: usize) {
+      check_worker(core);
+      notify(&self.0, CORE0_MAILBOX0_SET + 16 * core, 1);
+    }
+
+    pub(crate) fn handle_worker_irq(&self, core: usize) -> Result<(), u32> {
+      check_worker(core);
+      let local = self.0.read(CORE0_IRQ_SOURCE + 4 * core);
+      if local & MAILBOX0_IRQ != 0 {
+        let clear = CORE0_MAILBOX0_CLEAR + 16 * core;
+        let pending = self.0.read(clear);
+        self.0.sync();
+        self.0.write(clear, pending);
+        self.0.sync();
+      }
+      let unknown = local & !MAILBOX0_IRQ;
+      if unknown != 0 { return Err(unknown); }
+      Ok(())
+    }
+  }
 
   impl<R: Registers> InterruptController for Bcm<R> {
     fn enable_sources(&self) {
@@ -96,7 +152,49 @@ pub(super) mod gic {
   const BANK: usize = (UART / 32) * 4;
   const BIT: u32 = 1 << (UART % 32);
 
+  const IPI: u32 = 1;
+  const IPI_SHIFT: u32 = IPI * 8; // SGI 1 is byte 1 in both banked words.
+
   pub struct Gic<R>(pub R);
+
+  impl<R: Registers> Gic<R> {
+    pub(crate) fn enable_worker(&self, core: usize) {
+      check_worker(core);
+      let io = &self.0;
+      io.write(CPU, 0);
+      io.sync();
+      // Only banked distributor registers: SGIs are permanently enabled.
+      io.write(DIST + 0x180, 0xffff_0000); // disable inherited PPIs
+      io.write(DIST + 0xf10, 0xff << IPI_SHIFT); // CPENDSGIR0: all senders of SGI 1
+      let priorities = io.read(DIST + 0x400);
+      io.write(DIST + 0x400, (priorities & !(0xff << IPI_SHIFT)) | (0x40 << IPI_SHIFT));
+      io.write(CPU + 4, 0xff);
+      io.sync();
+      io.write(CPU, 1);
+      io.sync();
+    }
+
+    pub(crate) fn send_ipi(&self, core: usize) {
+      check_worker(core);
+      notify(&self.0, DIST + 0xf00, (1 << (16 + core)) | IPI);
+    }
+
+    pub(crate) fn handle_worker_irq(&self, core: usize) -> Result<(), u32> {
+      check_worker(core);
+      self.service(|id| if id == IPI { Ok(()) } else { Err(id) })
+    }
+
+    fn service(&self, handle: impl FnOnce(u32) -> Result<(), u32>) -> Result<(), u32> {
+      let token = self.0.read(CPU + 0x0c); // IAR acknowledges exactly once
+      let id = token & 0x3ff;
+      if id >= 1020 { return Ok(()); } // special IDs must not receive EOI
+      let result = handle(id);
+      self.0.sync();
+      self.0.write(CPU + 0x10, token); // Preserve the SGI sender in the complete token.
+      self.0.sync();
+      result
+    }
+  }
 
   impl<R: Registers> InterruptController for Gic<R> {
     fn enable_sources(&self) {
@@ -128,22 +226,12 @@ pub(super) mod gic {
     }
 
     fn dispatch(&self, uart: impl FnOnce(), timer: impl FnOnce()) -> Result<(), u32> {
-      let token = self.0.read(CPU + 0x0c); // IAR acknowledges exactly once
-      let id = token & 0x3ff;
-      if id >= 1020 { return Ok(()); } // special IDs must not receive EOI
-      let result = if id == CNTPNSIRQ as u32 {
-        timer();
+      self.service(|id| {
+        if id == CNTPNSIRQ as u32 { timer(); }
+        else if id == UART as u32 { uart(); }
+        else { return Err(id); }
         Ok(())
-      } else if id == UART as u32 {
-        uart();
-        Ok(())
-      } else {
-        Err(id)
-      };
-      self.0.sync();
-      self.0.write(CPU + 0x10, token); // EOIR needs the complete acknowledgement
-      self.0.sync();
-      result
+      })
     }
   }
 }

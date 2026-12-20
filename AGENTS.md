@@ -6,6 +6,8 @@ ChatGPT drives the day-to-day technical development of HOS. Bryan Maynard sets t
 
 Explain why you recommend a design, what alternatives you considered, and how you verified the result. Flag assumptions and untested behavior so Bryan and other contributors can evaluate the work and learn from it.
 
+Follow [the contribution policy](CONTRIBUTING.md). Credit people at the point of use, keep upstream notices, and distinguish human decisions, AI assistance and verified results.
+
 ## What we're building
 
 HOS is an experimental gaming operating system built from scratch in Rust. The [project wiki](https://github.com/bsgbryan/hos/wiki) describes the vision:

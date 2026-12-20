@@ -242,6 +242,10 @@ Execute the following from the project root
 
 `make miniterm` should now work!
 
+# Licensing and contributions
+
+HOS uses [MIT](LICENSE-MIT) or [Apache-2.0](LICENSE-APACHE). Read the [licensing boundaries](LICENSING.md) and [contribution policy](CONTRIBUTING.md) before submitting work.
+
 # Credit
 
 Thank you to **Andre Richter**, the **Rust Raspberry Pi OS Tutorials contributors**, and **RusPiRo**. Their work helped Bryan Maynard get HOS running on Raspberry Pi. Building our own implementations does not erase that history. See [people, source origins and license notices](THIRD_PARTY.md).

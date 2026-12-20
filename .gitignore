@@ -3,3 +3,5 @@
 kernel8.img
 demo_payload_rpi3.img
 demo_payload_rpi4.img
+
+.DS_Store

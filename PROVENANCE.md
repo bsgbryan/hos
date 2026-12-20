@@ -47,6 +47,10 @@ The historical v0.18.0 fingerprints above do not describe these builds. Bryan Ma
 
 The opt-in `adventure` image uses the same Kenney Micro Roguelike 1.4 CC0 atlas and conversion as above. `make adventure_image` verifies it and places the original credit at `target/adventure/<BSP>/Kenney-CC0.txt`. Include it with the software notices. See [artwork credits](THIRD_PARTY.md#micro-roguelike-artwork) for the additional sprite IDs. The per-board `saves/` images are local player data, not release artifacts.
 
+## v0.26.0 supplement — playable filesystem
+
+`make explorer_image` verifies the same [Kenney Micro Roguelike 1.4 CC0 atlas](THIRD_PARTY.md#micro-roguelike-artwork) and copies its original notice to `target/explorer/<BSP>/Kenney-CC0.txt`. Include it with the software notices. The [demo generator](tools/library_disk.py) builds HOSFS media from examples and a story written for this phase with ChatGPT assistance. It does not sample user files or adventure saves. Images supplied through `LIBRARY` are not release artifacts.
+
 ## Before distributing
 
 Ship the relevant source and runtime notices alongside the raw image, not just in a Git checkout: [MIT](LICENSE-MIT), [Apache-2.0](LICENSE-APACHE), [third-party credits](THIRD_PARTY.md), and [compiler-builtins terms](LICENSES/Rust-compiler-builtins.txt). Preserve the notices in source distributions. Refresh the inventory for any new version, toolchain, bundled firmware, board files, SDK or host tools. No firmware, physical device, third-party chainloader, or commercial bundle was audited. LTO can obscure origins. Do not treat these checks as an exhaustive license scan or as authority to relicense the tree.

@@ -20,13 +20,19 @@ pub mod channel;
 mod common;
 mod console;
 mod cpu;
-#[cfg(feature = "graphics")]
+#[cfg(any(feature = "graphics", feature = "explorer"))]
 mod display;
+#[cfg(feature = "explorer")]
+mod explorer;
+#[cfg(feature = "explorer")]
+mod library;
+#[cfg(feature = "explorer")]
+mod reader;
 mod driver;
 pub mod ecs;
 mod exception;
 pub mod fs;
-#[cfg(feature = "graphics")]
+#[cfg(any(feature = "graphics", feature = "explorer"))]
 mod raster;
 #[cfg(all(feature = "graphics", not(feature = "adventure")))]
 mod graphics;
@@ -59,7 +65,7 @@ extern "C" fn kernel_init(firmware: usize) -> ! {
   let layout = bsp::memory::mmu::virt_mem_layout();
   // Pre-translation panics cannot print. On failure boot without the aperture
   // just far enough to report the specific mailbox error on the UART.
-  #[cfg(feature = "graphics")]
+  #[cfg(any(feature = "graphics", feature = "explorer"))]
   let (layout, framebuffer) = {
     let mut layout = layout;
     // SAFETY: sole mailbox owner, before translation and worker release.
@@ -74,7 +80,7 @@ extern "C" fn kernel_init(firmware: usize) -> ! {
   }
   memory::install(frames);
   driver::driver_manager().init_drivers();
-  #[cfg(feature = "graphics")]
+  #[cfg(any(feature = "graphics", feature = "explorer"))]
   framebuffer.and_then(display::activate).expect("Framebuffer initialization failed");
 
   let (level, name) = exception::current_privilege_level();

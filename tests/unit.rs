@@ -41,6 +41,12 @@ mod adventure;
 mod scene;
 #[path = "../src/raster.rs"]
 mod raster;
+#[path = "../src/explorer.rs"]
+mod explorer;
+#[path = "../src/library.rs"]
+mod library;
+#[path = "../src/reader.rs"]
+mod reader;
 #[path = "../src/graphics.rs"]
 mod graphics;
 #[path = "../src/fs.rs"]

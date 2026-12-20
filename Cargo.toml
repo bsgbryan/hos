@@ -1,7 +1,7 @@
 [package]
 license = "MIT OR Apache-2.0"
 name = "hos"
-version = "0.25.0"
+version = "0.26.0"
 authors = ["Bryan Maynard <bsgbryan@gmail.com>"]
 edition = "2024"
 
@@ -23,6 +23,7 @@ ecs_test = []
 simulation = []
 graphics = ["simulation"]
 adventure = ["graphics"]
+explorer = []
 sim_test = ["simulation"]
 bsp_rpi3 = []
 bsp_rpi4 = []

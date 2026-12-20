@@ -19,6 +19,25 @@ fn path_grammar_and_byte_boundaries() {
 }
 
 #[test]
+fn explorer_path_round_trips_preserve_case_and_canonical_padding() {
+  assert_eq!(Path::ROOT, path("/"));
+  assert_eq!(Path::ROOT.parent(), Path::ROOT);
+  let mut p = Path::ROOT;
+  for name in ["01234567890123456789"; 4].into_iter().chain(["Case_A.bin"]) {
+    let child = p.child(name).unwrap();
+    assert_eq!(child.parent(), p);
+    assert_eq!(path(child.as_str()), child);
+    p = child;
+  }
+  assert_eq!(p.as_str().len(), 95);
+  assert_eq!(p.child("x"), Err(Error::Path));
+  assert_ne!(p.parent().child("case_A.bin"), Ok(p));
+  for name in ["", ".", "..", "a/b", "/", "\0", "é", "a b", "012345678901234567890"] {
+    assert_eq!(Path::ROOT.child(name), Err(Error::Path));
+  }
+}
+
+#[test]
 fn namespace_errors_listing_and_slot_reuse() {
   let mut fs = Native::empty(128);
   let (root, dir, file) = (path("/"), path("/a"), path("/a/f"));
@@ -355,7 +374,49 @@ fn dispatcher_performance_backpressure_permissions_and_failure_recovery() {
   assert_eq!(r.io.reads, 18);
   r.result.unwrap();
   assert!(matches!(run(Op::Check, 2, 2).result, Err(Error::Device(block::Error::Timeout))));
+  // Browse the same live service, including a slot change between refreshes.
+  // This shares the sole receiver with the dispatcher harness above.
+  use crate::explorer::{Browser, Command, Mode, permitted};
+  assert!(!permitted(&Op::Format(Sd)));
+  for prepare in [Op::Write, Op::Append] {
+    let Value::Opened(f) = run(Op::Open(p, true), 0, 0).result.unwrap() else { panic!() };
+    assert!(!permitted(&prepare(f, 1)));
+  }
+  let Value::Opened(f) = run(Op::Open(p, true), 0, 0).result.unwrap() else { panic!() };
+  assert!(!permitted(&Op::WriteAt(f, 0, 1)));
+  let mut shelves = crate::ecs::Store::default();
+  let mut browser = Browser::new(&mut shelves).unwrap();
+  run(Op::Unmount, 0, 0).result.unwrap();
+  let mut browse = |browser: &mut Browser<'_>, command, budget| {
+    let mut next = browser.input(command);
+    let mut count = 0;
+    while let Some(op) = next {
+      count += 1;
+      assert!(count <= budget && permitted(&op));
+      let blocks = match op {
+        Op::Mount(_) | Op::Read(_) => 1,
+        Op::List(..) | Op::Space | Op::Open(_, false) => 0,
+        _ => panic!("unexpected explorer operation"),
+      };
+      let reply = run(op, blocks, 0);
+      assert_eq!(reply.io.writes, 0);
+      next = browser.complete(reply);
+    }
+    assert!(!browser.view().busy);
+  };
+  browse(&mut browser, Command::Refresh, 6);
+  assert_eq!(browser.view().len, 2);
+  browse(&mut browser, Command::Right, 0);
+  browse(&mut browser, Command::Select, 0);
+  browse(&mut browser, Command::Select, 2);
+  assert_eq!(browser.view().mode, Mode::Reader);
+  assert!(browser.view().page.binary);
+  browse(&mut browser, Command::Back, 0);
   run(Op::Remove(second), 1, 0).result.unwrap();
+  let mut next = browser.input(Command::Refresh);
+  while let Some(op) = next { next = browser.complete(run(op, 0, 0)); }
+  assert_eq!((browser.view().len, browser.view().selected), (1, 0));
+  assert_eq!(browser.view().entries[1], None);
   run(Op::Seal(p), 1, 0).result.unwrap();
   assert!(matches!(run(Op::List(path("/"), 0), 0, 0).result, Ok(Value::Entry(Some(_)))));
   run(Op::Remove(p), 1, 0).result.unwrap();

@@ -7,6 +7,8 @@ pub(crate) mod completion;
 #[cfg(feature = "channel_test")]
 mod channel_test;
 mod echo;
+#[cfg(feature = "explorer")]
+mod explorer;
 #[cfg(feature = "simulation")]
 mod simulation;
 #[cfg(feature = "adventure")]
@@ -38,7 +40,9 @@ const BLOCK_TASK: usize = 3;
 const FS_TASK: usize = 4;
 const ECS_TASK: usize = 5;
 
-#[cfg(feature = "graphics")]
+#[cfg(feature = "explorer")]
+use crate::library::Renderer;
+#[cfg(any(feature = "graphics", feature = "explorer"))]
 use crate::synchronization::{BootLock, interface::Mutex};
 #[cfg(all(feature = "graphics", not(feature = "adventure")))]
 use crate::{graphics::Renderer, sim::State};
@@ -46,7 +50,7 @@ use crate::{graphics::Renderer, sim::State};
 use crate::{scene::Renderer, adventure::State};
 
 // Only foreground tasks on core 0 access the canvas, never IRQs or workers.
-#[cfg(feature = "graphics")]
+#[cfg(any(feature = "graphics", feature = "explorer"))]
 static SCREEN: BootLock<Renderer> = BootLock::new(Renderer::new());
 
 #[cfg(feature = "graphics")]
@@ -58,7 +62,7 @@ fn show(state: State, playing: bool) {
   }
 }
 
-#[cfg(feature = "graphics")]
+#[cfg(any(feature = "graphics", feature = "explorer"))]
 fn render() -> scheduler::Step {
   if SCREEN.lock(|screen| screen.step(crate::display::write)) {
     scheduler::Step::Yield
@@ -116,9 +120,13 @@ fn dispatch<const N: usize>(scheduler: &mut Scheduler<'_, TimeManager, N>) {
 
 pub fn run(uart: &'static dyn All) -> ! {
   let clock = time_manager();
-  #[cfg(not(feature = "simulation"))]
+  #[cfg(feature = "explorer")]
+  let mut shelves = crate::ecs::Store::default();
+  #[cfg(feature = "explorer")]
+  let mut echo = explorer::task(uart, &mut shelves);
+  #[cfg(not(any(feature = "simulation", feature = "explorer")))]
   let mut state = echo::Echo::default();
-  #[cfg(not(feature = "simulation"))]
+  #[cfg(not(any(feature = "simulation", feature = "explorer")))]
   let mut echo = || state.step(|| uart.try_read_char(), crate::io::echo);
   #[cfg(feature = "simulation")]
   let mut simulation_stores = simulation::Stores::default();
@@ -151,7 +159,7 @@ pub fn run(uart: &'static dyn All) -> ! {
 
   #[cfg(not(feature = "scheduler_test"))]
   {
-    #[cfg(feature = "graphics")]
+    #[cfg(any(feature = "graphics", feature = "explorer"))]
     let mut draw = render;
     let mut scheduler = Scheduler::new(&READY, clock, [
       Task::new(budget, &mut echo),
@@ -160,14 +168,16 @@ pub fn run(uart: &'static dyn All) -> ! {
       Task::new(budget, &mut block),
       Task::new(budget, &mut fs),
       Task::new(budget, &mut ecs),
-      #[cfg(feature = "graphics")]
+      #[cfg(any(feature = "graphics", feature = "explorer"))]
       Task::new(budget, &mut draw),
     ]);
     #[cfg(feature = "adventure")]
     crate::info!("Adventure: g play, p pause, r reset, wasd move, e interact, k save, l load, ? status");
     #[cfg(all(feature = "simulation", not(feature = "adventure")))]
     crate::info!("Simulation: g play, p pause, r reset, wasd move, ? status");
-    #[cfg(feature = "graphics")]
+    #[cfg(feature = "explorer")]
+    crate::info!("Explorer: read only, wasd move, e inspect/open, b back, r refresh");
+    #[cfg(any(feature = "graphics", feature = "explorer"))]
     wake_console();
     crate::info!("HOS ready: UART echo");
     loop { dispatch(&mut scheduler); }

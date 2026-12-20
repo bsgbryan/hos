@@ -90,7 +90,7 @@ nm: kernel
 host := unit register_io descriptors status controls checkpoint
 boots := test_exceptions test_timers test_scheduler test_memory test_smp test_channels test_io test_block test_fs test_ecs test_sim
 .PHONY: test test_tools test_unit test_diagnostics test_boot $(boots) $(host)
-test: test_tools test_unit test_diagnostics test_boot $(boots) test_entry test_graphics test_adventure
+test: test_tools test_unit test_diagnostics test_boot $(boots) test_entry test_graphics test_adventure test_explorer
 
 .PHONY: test_entry
 test_entry: test_boot test_exceptions
@@ -99,6 +99,7 @@ test_entry: test_boot test_exceptions
 test_tools:
 	python3 -B tools/test_uart.py -v
 	python3 -B tests/kenney_test.py -v
+	python3 -B tests/library_disk_test.py -v
 
 test_diagnostics:
 	python3 tests/bsp_diagnostics.py -v
@@ -136,9 +137,11 @@ adventure_out := target/adventure/$(BSP)
 graphics_out := target/graphics/$(BSP)
 quest_disk := saves/$(BSP)/quest.img
 .PHONY: adventure_image adventure test_adventure graphics_image graphics test_graphics
-adventure_image graphics_image: mode = $(patsubst %_image,%,$@)
-adventure_image graphics_image: display_out = target/$(mode)/$(BSP)
-adventure_image graphics_image:
+.PHONY: explorer_image explorer test_explorer
+display_images := adventure_image graphics_image explorer_image
+$(display_images): mode = $(patsubst %_image,%,$@)
+$(display_images): display_out = target/$(mode)/$(BSP)
+$(display_images):
 	python3 tools/kenney.py --check
 	$(build) --target-dir $(display_out) --features $(mode)
 	$(image) $(display_out)/$(elf) $(display_out)/kernel8.img
@@ -154,6 +157,23 @@ adventure: adventure_image $(quest_disk)
 test_adventure: adventure_image
 	python3 -B tests/adventure_boot.py $(QEMU_BINARY) $(machine) $(adventure_out)/kernel8.img
 
+explorer_out := target/explorer/$(BSP)
+ifndef LIBRARY
+LIBRARY := $(explorer_out)/library.img
+explorer: $(explorer_out)/library.img
+$(explorer_out)/library.img:
+	@mkdir -p $(explorer_out)
+	python3 tools/library_disk.py $@
+endif
+
+# The SD model refuses read-only drives. Redirect any writes to a temporary
+# overlay and escape commas so an image path cannot set extra drive options.
+comma := ,
+explorer: explorer_image
+	$(QEMU_BINARY) -M $(machine) -serial stdio -kernel $(explorer_out)/kernel8.img -drive "if=sd,format=raw,snapshot=on,file=$(subst $(comma),$(comma)$(comma),$(LIBRARY))"
+
+test_explorer: explorer_image
+	python3 -B tests/explorer_boot.py $(QEMU_BINARY) $(machine) $(explorer_out)/kernel8.img
 
 graphics: graphics_image
 	$(QEMU_BINARY) -M $(machine) -serial stdio -kernel $(graphics_out)/kernel8.img

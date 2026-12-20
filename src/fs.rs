@@ -100,6 +100,35 @@ fn valid(name: &[u8]) -> bool {
 }
 
 impl Path {
+  /// Top-level directory of the mounted volume.
+  pub const ROOT: Self = {
+    let mut bytes = [0; MAX_PATH];
+    bytes[0] = b'/';
+    Self(bytes, 1)
+  };
+
+  /// The canonical ASCII path without padding.
+  pub fn as_str(&self) -> &str { core::str::from_utf8(&self.0[..self.1 as usize]).unwrap() }
+
+  /// Append exactly one valid basename; never accept a separator or traversal.
+  pub fn child(mut self, name: &str) -> Result<Self, Error> {
+    let start = self.1 as usize;
+    let offset = start + usize::from(start > 1);
+    if !valid(name.as_bytes()) || offset + name.len() > MAX_PATH { return Err(Error::Path); }
+    if start > 1 { self.0[start] = b'/'; }
+    self.0[offset..offset + name.len()].copy_from_slice(name.as_bytes());
+    self.1 = (offset + name.len()) as u8;
+    Ok(self)
+  }
+
+  /// Return the enclosing directory, or remain at root.
+  pub fn parent(mut self) -> Self {
+    let end = self.as_str().rfind('/').unwrap().max(1);
+    self.0[end..].fill(0);
+    self.1 = end as u8;
+    self
+  }
+
   /// Accept `/` or slash-separated names of 1–20 letters, digits, dots, `_` or `-`.
   /// Reject empty components, `.` and `..` instead of silently normalizing them.
   pub fn parse(s: &str) -> Result<Self, Error> {
@@ -139,6 +168,14 @@ pub struct Info {
 }
 
 impl Info {
+  #[cfg(test)]
+  pub(crate) fn fixture(name: &str, kind: Kind, size: usize) -> Self {
+    assert!(valid(name.as_bytes()));
+    let mut info = Self { name: [0; 20], kind, size };
+    info.name[..name.len()].copy_from_slice(name.as_bytes());
+    info
+  }
+
   /// Validated ASCII basename without padding.
   pub fn name(&self) -> &str {
     let end = self.name.iter().position(|&c| c == 0).unwrap_or(self.name.len());

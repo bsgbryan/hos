@@ -71,6 +71,11 @@ pub enum Op {
   Check,
 }
 
+#[cfg(any(feature = "explorer", test))]
+impl Op {
+  pub(crate) fn mount_sd() -> Self { Self::Mount(Target::Sd) }
+}
+
 /// Result payload of a successful operation.
 pub enum Value {
   /// No additional payload.

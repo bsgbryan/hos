@@ -11,6 +11,10 @@ compile_error!("Conflicting BSPs. Enable only one of `bsp_rpi3` or `bsp_rpi4`.")
 #[cfg(all(feature = "adventure", any(feature = "sim_test", feature = "fs_test", feature = "block_test")))]
 compile_error!("Adventure requires exclusive simulation and SD access; disable sim_test, fs_test and block_test.");
 
+#[cfg(all(feature = "explorer", any(feature = "simulation", feature = "fs_test", feature = "block_test",
+    feature = "scheduler_test", feature = "io_test")))]
+compile_error!("Explorer requires exclusive console and storage access; disable simulation and conflicting test images.");
+
 fn main() {
     let script = concat!(env!("CARGO_MANIFEST_DIR"), "/src/bsp/raspberrypi/kernel.ld");
     println!("cargo:rerun-if-changed={script}");

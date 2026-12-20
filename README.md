@@ -18,6 +18,25 @@ The [headless ECS](src/ecs.rs) runs explicitly requested simulation ticks on cor
 
 `make graphics` opens a QEMU window for the same simulation. Use **the terminal**, not the display window, for the keys above. Add `BSP=rpi4` for Pi 4. The gold pause bars turn into a green play arrow when running. Walls follow the collision map; gravel and grass are walkable. The [native software renderer](src/graphics.rs) uses [Kenney](https://www.kenney.nl/)'s Micro Roguelike 1.4 sprites (CC0). `make graphics_image` builds without launching QEMU. `make test_graphics` checks the actual display headlessly and leaves `target/graphics/<BSP>/screen.ppm` for inspection.
 
+## Explore HOSFS as a library
+
+Run `make explorer` for Pi 3 or `make explorer BSP=rpi4` for Pi 4. Type in the launching **terminal**, not the QEMU window. Press `eeee` from the starting room to enter `Guides` and read `Book.txt`, *A Lantern for the Index*.
+
+| Key | In a room | In the reader |
+| --- | --- | --- |
+| `w` `a` `s` `d` | Move up, left, down or right | `w`/`a` previous page, `s`/`d` next page |
+| `e` | Show the action, then press again to enter a door or open a chest | — |
+| `b` | Cancel the action or return to the parent room | Close the file |
+| `r` | Refresh the directory or retry a failed mount | — |
+
+Each room shows a real directory. The 6×5 grid fits all 30 HOSFS entries. Focus an object to see its case-sensitive name, type and byte size. Paths can span 95 bytes. The [reader](src/reader.rs) copies up to 8 KiB and releases the file before you start paging. It wraps ASCII at 40 columns, shows 16 lines at a time and accepts tabs, LF and CRLF. Other control bytes or non-ASCII data switch the whole file to a hex preview. Try `Pixels.bin` or compare `Maps/Star.txt` and `Maps/star.txt`.
+
+By default the [demo generator](tools/library_disk.py) creates a sparse 32 MiB image at `target/explorer/<BSP>/library.img` without replacing existing files. It needs hard-link support. To browse an existing raw HOSFS image instead, run `make explorer LIBRARY=/absolute/path/to/library.img`. Keep your own images outside `target/`, which `make clean` removes. `make explorer_image` builds the kernel without creating a disk.
+
+The [browser](src/explorer.rs) permits only mounting, querying space, listing, opening read-only and reading. It never formats invalid media. QEMU's SD model rejects read-only drives, so the interactive command also redirects writes to a temporary snapshot. Refresh checks the mounted service's generation before and after listing and keeps the last complete room if it changes. It does not rescan physical media or support hot swapping.
+
+The [console](src/runtime/explorer.rs) issues one asynchronous request at a time. The [renderer](src/library.rs) writes at most 2,304 physical pixels per scheduler turn and none when settled. `make test_explorer` checks complete QEMU screens and compares disposable images byte for byte, including runs **without** the snapshot so accidental writes cannot hide behind it.
+
 ## Play the adventure
 
 Run `make adventure` for Pi 3 or `make adventure BSP=rpi4` for Pi 4. Type in the launching **terminal**. Press `g` to play, then `e` to ask the guide for a hint. Bring the treasure back to the guide and look for two missing patrols. [Kenney's Micro Roguelike 1.4](THIRD_PARTY.md#micro-roguelike-artwork) provides the CC0 sprites.
@@ -42,7 +61,7 @@ The [world](src/adventure.rs) derives terrain, decoration, objects and collision
 
 ## How graphics works
 
-- The two graphical modes negotiate 768×624 RGB32 through the [VideoCore mailbox](src/display.rs) before enabling caches. They require the QEMU VideoCore reservation in the top 64 MiB of the low GiB. The kernel checks the returned address, stride and allocation against RAM and MMIO before installing non-executable Device mappings. An unsupported response stops graphical boot with a UART diagnostic. No physical board has been validated.
+- All three graphical modes negotiate 768×624 RGB32 through the [VideoCore mailbox](src/display.rs) before enabling caches. They require the QEMU VideoCore reservation in the top 64 MiB of the low GiB. The kernel checks the returned address, stride and allocation against RAM and MMIO before installing non-executable Device mappings. An unsupported response stops graphical boot with a UART diagnostic. No physical board has been validated.
 - In the `make graphics` demo, core 0 draws 32×24 eight-pixel tiles and a 16-pixel control strip into a 208 KiB logical buffer, then expands pixels 3× without interpolation. Initial work is split across scheduler turns (one tile row, the HUD/player, or one scanline per turn). Simulation ticks publish only position and play state. If updates arrive during presentation, the renderer finishes that snapshot and then uses the latest one.
 - A full frame costs 479,232 pixel stores. After initialization, two 8×8 player regions and one status region cost at most 1,728 stores per change. Unchanged views need none. A single scanout avoids a second physical buffer and firmware calls per frame, but does not guarantee tear-free presentation. These are work limits, not hardware timings.
 - `python3 tools/kenney.py` regenerates the indexed atlas from the packed color PNG; `--check` verifies it without writing. Python is a host tool, not part of the kernel.
@@ -75,7 +94,7 @@ The current HOS kernel remains available under [MIT](LICENSE-MIT) or [Apache-2.0
 
 # Credit
 
-Thank you to **[Kenney](https://www.kenney.nl/)** for [Micro Roguelike 1.4](assets/kenney_micro-roguelike/License.txt), the CC0 art used in the graphical simulation and adventure. See [asset provenance](THIRD_PARTY.md#micro-roguelike-artwork).
+Thank you to **[Kenney](https://www.kenney.nl/)** for [Micro Roguelike 1.4](assets/kenney_micro-roguelike/License.txt), the CC0 art used in the graphical simulation, adventure and library. See [asset provenance](THIRD_PARTY.md#micro-roguelike-artwork).
 
 Thank you to **Andre Richter**, the **Rust Raspberry Pi OS Tutorials contributors**, and **RusPiRo**. Their work helped Bryan Maynard get HOS running on Raspberry Pi. Building our own implementations does not erase that history. See [people, source origins and license notices](THIRD_PARTY.md).
 

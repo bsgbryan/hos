@@ -40,14 +40,16 @@ def world(px, py):
 
 
 @contextmanager
-def display(qemu, machine, kernel, disk=None):
+def display(qemu, machine, kernel, disk=None, *, snapshot=False):
     image = Path(kernel).resolve().with_name('screen.ppm')
 
     client, server = socket.socketpair()
     command = [qemu, '-M', machine, '-display', 'none', '-serial', 'stdio', '-kernel', kernel,
                '-chardev', f'socket,id=control,fd={server.fileno()}', '-mon', 'chardev=control,mode=control']
     if disk is not None:
-        command.extend(['-drive', f'if=sd,format=raw,file={disk}'])
+        overlay = 'snapshot=on,' if snapshot else ''
+        filename = str(disk).replace(',', ',,')
+        command.extend(['-drive', f'if=sd,format=raw,{overlay}file={filename}'])
     log = bytearray()
     with client, server, subprocess.Popen(command, pass_fds=(server.fileno(),), stdin=subprocess.PIPE,
                                          stdout=subprocess.PIPE) as vm, client.makefile('rb') as replies:

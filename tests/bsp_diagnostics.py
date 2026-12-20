@@ -102,8 +102,14 @@ class BoardSelection(unittest.TestCase):
                 self.assert_rejected('Adventure requires exclusive simulation and SD access; disable sim_test, fs_test and block_test.',
                                      'bsp_rpi3', 'adventure', feature)
 
+    def test_explorer_requires_exclusive_console_and_storage(self):
+        for feature in ('simulation', 'graphics', 'adventure', 'sim_test', 'fs_test', 'block_test', 'io_test', 'scheduler_test'):
+            with self.subTest(feature=feature):
+                self.assert_rejected('Explorer requires exclusive console and storage access; disable simulation and conflicting test images.',
+                                     'bsp_rpi3', 'explorer', feature)
+
     def test_service_images_have_no_unexpected_diagnostics(self):
-        features = ('io_test', 'block_test', 'fs_test', 'ecs_test', 'simulation', 'sim_test', 'graphics', 'adventure')
+        features = ('io_test', 'block_test', 'fs_test', 'ecs_test', 'simulation', 'sim_test', 'graphics', 'adventure', 'explorer')
         for board, feature in itertools.product(('bsp_rpi3', 'bsp_rpi4'), features):
             with self.subTest(board=board, feature=feature):
                 result = check_kernel(board, feature)

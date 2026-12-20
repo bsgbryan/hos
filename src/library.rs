@@ -1,0 +1,689 @@
+// SPDX-License-Identifier: MIT OR Apache-2.0
+
+//! HOSFS lantern library. Original room and lettering drawn directly in pixels.
+//! Player: Kenney, Micro Roguelike 1.4 (CC0), https://kenney.nl/assets/micro-roguelike
+//! Keep the renderer in static storage: the canvas alone is 208 KiB.
+
+use crate::explorer::{Mode, View};
+use crate::fs::{Info, Kind};
+use crate::raster::Canvas;
+
+// Canvas stores red first, in the low byte.
+const NIGHT: u32 = 0x241522;
+const PANEL: u32 = 0x382239;
+const EDGE: u32 = 0x675077;
+const PAPER: u32 = 0xcfeaff;
+const WHITE: u32 = 0xeaffff;
+const GOLD: u32 = 0x71daff;
+const JADE: u32 = 0xc1ed73;
+const ROSE: u32 = 0x9190ff;
+const WOOD: u32 = 0x364886;
+const BRASS: u32 = 0x4771ba;
+
+// Five columns, bit zero at the cap line. Descenders use the eighth row.
+// Keep the one-pixel gutter even at the reader's full 40-character measure.
+#[rustfmt::skip]
+const FONT: [[u8; 5]; 95] = [
+  [0,0,0,0,0], [0,0,95,0,0], [0,7,0,7,0], [20,127,20,127,20], // space ! " #
+  [36,42,127,42,18], [67,35,8,98,97], [54,73,86,32,80], [0,0,3,0,0], // $ % & '
+  [0,28,34,65,0], [0,65,34,28,0], [20,8,62,8,20], [8,8,62,8,8], // ( ) * +
+  [0,128,96,0,0], [8,8,8,8,8], [0,0,96,0,0], [64,48,8,6,1], // , - . /
+  [62,81,73,69,62], [0,66,127,64,0], [98,81,73,73,70], [34,65,73,73,54], // 0123
+  [24,20,18,127,16], [39,69,69,69,57], [60,74,73,73,48], [1,97,17,9,7], // 4567
+  [54,73,73,73,54], [6,73,73,41,30], [0,0,54,0,0], [0,128,102,0,0], // 89 : ;
+  [8,20,34,65,0], [20,20,20,20,20], [0,65,34,20,8], [2,1,89,9,6], // < = > ?
+  [62,65,93,85,30], [126,9,9,9,126], [127,73,73,73,54], [62,65,65,65,34], // @ ABC
+  [127,65,65,34,28], [127,73,73,73,65], [127,9,9,9,1], [62,65,73,73,122], // DEFG
+  [127,8,8,8,127], [0,65,127,65,0], [32,64,65,63,1], [127,8,20,34,65], // HIJK
+  [127,64,64,64,64], [127,2,12,2,127], [127,4,8,16,127], [62,65,65,65,62], // LMNO
+  [127,9,9,9,6], [62,65,81,33,94], [127,9,25,41,70], [38,73,73,73,50], // PQRS
+  [1,1,127,1,1], [63,64,64,64,63], [15,48,64,48,15], [63,64,56,64,63], // TUVW
+  [99,20,8,20,99], [3,4,120,4,3], [97,81,73,69,67], [0,127,65,65,0], // XYZ [
+  [1,6,8,48,64], [0,65,65,127,0], [4,2,1,2,4], [128,128,128,128,128], // \ ] ^ _
+  [0,1,2,0,0], [32,84,84,84,120], [127,72,68,68,56], [56,68,68,68,40], // ` abc
+  [56,68,68,72,127], [56,84,84,84,24], [8,126,9,1,2], [24,164,164,164,124], // defg
+  [127,8,4,4,120], [0,68,125,64,0], [64,128,132,125,0], [127,16,40,68,0], // hijk
+  [0,65,127,64,0], [124,4,56,4,120], [124,8,4,4,120], [56,68,68,68,56], // lmno
+  [252,36,36,36,24], [24,36,36,36,252], [124,8,4,4,8], [72,84,84,84,36], // pqrs
+  [4,63,68,64,32], [60,64,64,32,124], [28,32,64,32,28], [60,64,48,64,60], // tuvw
+  [68,40,16,40,68], [28,160,160,160,124], [68,100,84,76,68], [0,8,54,65,0], // xyz {
+  [0,0,127,0,0], [0,65,54,8,0], [8,4,8,16,8], // | } ~
+];
+
+fn text(c: &mut Canvas, mut x: i32, y: i32, bytes: &[u8], ink: u32) {
+  for &ch in bytes.iter().take(40) {
+    let ch = if (32..=126).contains(&ch) { ch } else { b'?' };
+    for (dx, mut bits) in FONT[(ch - 32) as usize].into_iter().enumerate() {
+      while bits != 0 {
+        c.pixel(x + dx as i32, y + bits.trailing_zeros() as i32, ink);
+        bits &= bits - 1;
+      }
+    }
+    x += 6;
+  }
+}
+
+fn number(c: &mut Canvas, x: i32, y: i32, mut n: usize, ink: u32) -> i32 {
+  let mut buf = [0; 20];
+  let mut i = buf.len();
+  loop {
+    i -= 1;
+    buf[i] = b'0' + (n % 10) as u8;
+    n /= 10;
+    if n == 0 { break; }
+  }
+  text(c, x, y, &buf[i..], ink);
+  x + 6 * (buf.len() - i) as i32
+}
+
+fn selected(v: &View) -> Option<&Info> {
+  v.entries.get(v.selected).filter(|_| v.selected < v.len)?.as_ref()
+}
+
+fn path(c: &mut Canvas, v: &View) {
+  c.rect(0, 0, 256, 32, NIGHT);
+  c.rect(0, 0, 3, 32, BRASS);
+  text(c, 8, 2, b"HOSFS", GOLD);
+  let bytes = v.path.as_str().as_bytes();
+  let split = bytes.len().min(34);
+  text(c, 44, 2, &bytes[..split], WHITE);
+  for (i, line) in bytes[split..].chunks(40).enumerate() {
+    text(c, 8, 12 + i as i32 * 10, line, WHITE);
+  }
+  if bytes.len() <= 34 {
+    text(c, 8, 17, b"Lantern Library", JADE);
+    text(c, 194, 17, b"READ ONLY", PAPER);
+  }
+  c.rect(0, 31, 256, 1, GOLD);
+}
+
+fn lamp(c: &mut Canvas, x: i32, y: i32) {
+  c.rect(x - 6, y - 4, 13, 9, WOOD);
+  c.rect(x - 4, y - 6, 9, 13, WOOD);
+  c.rect(x - 3, y - 4, 7, 9, NIGHT);
+  c.rect(x - 2, y - 3, 5, 7, BRASS);
+  c.rect(x - 1, y - 3, 3, 6, GOLD);
+  c.rect(x, y - 1, 1, 4, WHITE);
+  for dy in [-5, 5] { c.rect(x - 1, y + dy, 3, 1, GOLD); }
+}
+
+fn shelves(c: &mut Canvas) {
+  c.rect(0, 32, 256, 16, NIGHT);
+  for bay in 0..8 {
+    let x = bay * 32;
+    c.rect(x, 32, 2, 15, WOOD);
+    for tier in 0..2 {
+      let y = 38 + tier * 7;
+      c.rect(x, y, 32, 1, BRASS);
+      c.rect(x, y + 1, 32, 1, WOOD);
+      for book in 0..9 {
+        let seed = (bay * 13 + book * 7 + tier * 3) as usize;
+        let h = 3 + (seed % 3) as i32;
+        let ink = [0x635dc1, 0x827345, 0x8b558c, 0x416da2, 0x56539a][seed % 5];
+        let left = x + 3 + book * 3;
+        c.rect(left, y - h, 2, h, ink);
+        if h == 5 { c.rect(left, y - 4, 2, 1, PAPER); }
+      }
+    }
+  }
+  for x in [16, 96, 160, 240] { lamp(c, x, 39); }
+}
+
+fn wall(c: &mut Canvas, x: i32, row: i32) {
+  let y = 48 + row * 22;
+  c.rect(x, y, 20, 22, NIGHT);
+  for i in 0..4 {
+    let top = y + i * 5;
+    c.rect(x + 2, top, 16, 4, PANEL);
+    c.rect(x + 5 + i % 2 * 8, top, 1, 4, NIGHT);
+  }
+  c.rect(x + 1, y, 1, 22, EDGE);
+  c.rect(x + 18, y, 1, 22, EDGE);
+  if row % 2 == 1 {
+    lamp(c, x + 10, y + 10);
+  } else {
+    // Swallowtail tapestry with an embroidered star.
+    c.rect(x + 4, y + 2, 12, 1, GOLD);
+    c.rect(x + 5, y + 3, 10, 13, 0x603395);
+    for i in 0..4 {
+      c.rect(x + 5, y + 16 + i, 4 - i, 1, 0x603395);
+      c.rect(x + 11 + i, y + 16 + i, 4 - i, 1, 0x603395);
+    }
+    c.rect(x + 9, y + 5, 2, 8, GOLD);
+    c.rect(x + 7, y + 8, 6, 2, GOLD);
+  }
+}
+
+fn object(c: &mut Canvas, x: i32, y: i32, kind: Kind) {
+  c.rect(x - 9, y + 6, 18, 2, NIGHT);
+  if kind == Kind::Directory {
+    // Stepped arch, recessed oak door and luminous transom.
+    for i in 0..4 {
+      c.rect(x - 8 + i, y - 5 - i, 16 - i * 2, 12 + i, JADE);
+    }
+    c.rect(x - 6, y - 4, 12, 11, NIGHT);
+    c.rect(x - 4, y - 6, 8, 3, NIGHT);
+    c.rect(x - 3, y - 5, 6, 2, JADE);
+    for i in 0..3 { c.rect(x - 5 + i * 4, y - 2, 3, 9, WOOD); }
+    c.rect(x + 2, y + 1, 2, 2, GOLD);
+    c.rect(x - 7, y + 6, 14, 1, PAPER);
+  } else {
+    let sealed = kind == Kind::ReadOnly;
+    let trim = if sealed { ROSE } else { GOLD };
+    c.rect(x - 8, y - 3, 16, 10, NIGHT);
+    c.rect(x - 6, y - 5, 12, 3, NIGHT);
+    c.rect(x - 7, y - 2, 14, 8, if sealed { EDGE } else { WOOD });
+    c.rect(x - 6, y - 4, 12, 2, trim);
+    for dx in [-6, 5] { c.rect(x + dx, y - 3, 1, 9, trim); }
+    c.rect(x - 7, y, 14, 2, NIGHT);
+    c.rect(x - 2, y, 4, 3, trim);
+    if sealed {
+      c.line(x - 5, y - 4, x + 5, y + 6, ROSE);
+      c.line(x + 5, y - 4, x - 5, y + 6, ROSE);
+      c.rect(x - 1, y, 2, 2, WHITE);
+    } else {
+      c.pixel(x, y + 1, NIGHT);
+    }
+  }
+}
+
+fn cell(c: &mut Canvas, index: usize, kind: Option<Kind>, focus: bool) {
+  let col = (index % 6) as i32;
+  let row = (index / 6) as i32;
+  let (x, y) = (20 + col * 36, 48 + row * 22);
+  c.rect(x, y, 36, 22, 0x322235);
+  for i in 0..2 {
+    for j in 0..2 {
+      let left = x + i * 18;
+      let top = y + j * 11;
+      let shade = if (i + row + j + col) % 2 == 0 { 0x49344e } else { 0x432e47 };
+      c.rect(left + 1, top + 1, 17, 10, shade);
+      c.rect(left + 2, top + 1, 15, 1, 0x543e59);
+      c.rect(left + 4 + (col + row * 3 + i * 5) % 10, top + 7, 2, 1, PANEL);
+    }
+  }
+  if focus {
+    c.rect(x, y, 36, 22, BRASS);
+    c.rect(x + 1, y + 1, 34, 20, GOLD);
+    c.rect(x + 2, y + 2, 32, 18, 0x406ca1);
+    c.rect(x + 3, y + 3, 30, 16, 0x403d69);
+    for dx in [1, 32] {
+      for dy in [1, 19] { c.rect(x + dx, y + dy, 3, 2, WHITE); }
+    }
+    c.sprite(x + 4, y + 9, 5);
+  }
+  if let Some(kind) = kind { object(c, x + if focus { 22 } else { 18 }, y + 11, kind); }
+}
+
+fn details(c: &mut Canvas, v: &View) {
+  c.rect(0, 158, 256, 24, PANEL);
+  c.rect(0, 158, 256, 1, BRASS);
+  if let Some(info) = selected(v) {
+    text(c, 8, 161, info.name().as_bytes(), WHITE);
+    let (label, ink): (&[u8], _) = match info.kind {
+      Kind::Directory => (b"Directory", JADE),
+      Kind::File => (b"File", GOLD),
+      Kind::ReadOnly => (b"Sealed file", ROSE),
+    };
+    text(c, 8, 172, label, ink);
+    let end = number(c, 86, 172, info.size, PAPER);
+    text(c, end, 172, b" bytes", PAPER);
+  } else {
+    text(c, 8, 161, b"Empty directory", PAPER);
+  }
+  text(c, 176, 161, b"Item", GOLD);
+  let end = number(c, 206, 161, if v.len == 0 { 0 } else { v.selected + 1 }, WHITE);
+  text(c, end, 161, b"/", GOLD);
+  number(c, end + 6, 161, v.len, WHITE);
+}
+
+fn footer(c: &mut Canvas, v: &View) {
+  let menu = v.mode == Mode::Menu;
+  c.rect(0, 184, 256, 24, NIGHT);
+  if menu {
+    c.rect(4, 184, 248, 23, GOLD);
+    c.rect(5, 185, 246, 21, PANEL);
+    text(c, 10, 187, b"Actions", GOLD);
+  }
+  let (status, ink): (&[u8], _) = match (v.busy, v.notice) {
+    (_, Some(msg)) => (msg.as_bytes(), ROSE),
+    (true, _) => (b"Loading...", GOLD),
+    _ if menu => (b"Choose an action", PAPER),
+    _ if v.mode == Mode::Reader && v.page.binary => (b"Binary data", ROSE),
+    _ if v.mode == Mode::Reader && v.page.more => (b"More pages >", JADE),
+    _ if v.mode == Mode::Reader => (b"End of file", GOLD),
+    _ => (b"HOSFS  /  Read only", JADE),
+  };
+  text(c, if menu { 66 } else { 8 }, 187, status, ink);
+  let controls: &[u8] = match v.mode {
+    Mode::Room => b"WASD Move  E Menu  B Parent  R Refresh",
+    Mode::Menu if selected(v).is_some_and(|i| i.kind == Kind::Directory) => b"> E Enter     B Close",
+    Mode::Menu => b"> E Open      B Close",
+    Mode::Reader => b"A/W Prev    D/S Next    B Close",
+  };
+  text(c, 10, 197, controls, WHITE);
+}
+
+fn reader_header(c: &mut Canvas, v: &View) {
+  c.rect(0, 0, 256, 24, NIGHT);
+  if let Some(info) = selected(v) { text(c, 8, 2, info.name().as_bytes(), WHITE); }
+  text(c, 8, 13, b"Page", GOLD);
+  number(c, 38, 13, v.page.number, PAPER);
+  text(c, 188, 13, b"READ ONLY", JADE);
+  c.rect(0, 23, 256, 1, BRASS);
+}
+
+pub(crate) struct Renderer {
+  canvas: Canvas,
+  current: View,
+  latest: View,
+  initialized: bool,
+  pending: bool,
+  // Each bit covers eight horizontal pixels. Composition precedes scanout.
+  dirty: [u32; 208],
+  phase: usize,
+  scan: usize,
+}
+
+const IDLE: usize = usize::MAX;
+const SCAN: usize = 18;
+
+impl Renderer {
+  pub(crate) const fn new() -> Self {
+    Self {
+      canvas: Canvas::new(), current: View::new(), latest: View::new(),
+      initialized: false, pending: false, dirty: [0; 208], phase: IDLE, scan: 0,
+    }
+  }
+
+  /// A newer request replaces only the waiting frame, never the one in flight.
+  pub(crate) fn submit(&mut self, view: &View) -> bool {
+    if view.len > view.entries.len() || view.selected >= view.len.max(1)
+      || ((self.initialized || self.pending) && self.latest == *view) {
+      return false;
+    }
+    self.latest = *view;
+    self.pending = !self.initialized || self.current != *view;
+    true
+  }
+
+  fn begin(&mut self) {
+    let old = &self.current;
+    let new = &self.latest;
+    let reader = new.mode == Mode::Reader;
+    if !self.initialized || reader != (old.mode == Mode::Reader) {
+      self.dirty.fill(u32::MAX);
+    } else if reader {
+      if old.page.number != new.page.number || selected(old) != selected(new) {
+        self.dirty[..24].fill(u32::MAX);
+      }
+      for i in 0..16 {
+        if old.page.lines[i] != new.page.lines[i] {
+          let y = 24 + i * 10;
+          self.dirty[y..y + 10].fill(u32::MAX);
+        }
+      }
+      if old.busy != new.busy || old.notice != new.notice || old.page.more != new.page.more
+        || old.page.binary != new.page.binary {
+        self.dirty[184..].fill(u32::MAX);
+      }
+    } else {
+      if old.path != new.path { self.dirty[..32].fill(u32::MAX); }
+      for i in 0..30 {
+        if slot(old, i) == slot(new, i) { continue; }
+        let x = 20 + i % 6 * 36;
+        let y = 48 + i / 6 * 22;
+        // Both possible alignments of a 36px cell touch five 8px blocks.
+        for mask in &mut self.dirty[y..y + 22] { *mask |= 31 << (x / 8); }
+      }
+      if old.selected != new.selected || old.len != new.len || selected(old) != selected(new) {
+        self.dirty[158..184].fill(u32::MAX);
+      }
+      if old.mode != new.mode || old.busy != new.busy || old.notice != new.notice
+        || (new.mode == Mode::Menu && selected(old) != selected(new)) {
+        self.dirty[184..].fill(u32::MAX);
+      }
+    }
+    self.current = *new;
+    self.initialized = true;
+    self.pending = false;
+    self.phase = 0;
+    self.scan = 0;
+  }
+
+  // Compose one band at a time. Never paint a neighbouring band: it may
+  // already be correct on the display and omitted from this transfer.
+  fn compose(&mut self) -> bool {
+    let v = &self.current;
+    let c = &mut self.canvas;
+    let phase = self.phase;
+    self.phase += 1;
+    if v.mode == Mode::Reader {
+      if phase == 0 && self.dirty[0] == 0 { return false; }
+      if phase > 0 && self.dirty[24 + (phase - 1) * 10] == 0 { return false; }
+      match phase {
+        0 => reader_header(c, v),
+        1..=16 => {
+          let y = 24 + (phase as i32 - 1) * 10;
+          c.rect(0, y, 256, 10, PAPER);
+          for x in [3, 252] { c.rect(x, y, 1, 10, BRASS); }
+          text(c, 8, y + 1, &v.page.lines[phase - 1], NIGHT);
+        }
+        _ => footer(c, v),
+      }
+      return true;
+    }
+    match phase {
+      0 if self.dirty[0] != 0 => path(c, v),
+      1 if self.dirty[32] != 0 => shelves(c),
+      2..=6 => {
+        let row = phase - 2;
+        let mask = self.dirty[48 + row * 22];
+        if mask == 0 { return false; }
+        if mask == u32::MAX {
+          for x in [0, 236] { wall(c, x, row as i32); }
+        }
+        for i in row * 6..row * 6 + 6 {
+          let center = 38 + i % 6 * 36;
+          if mask & (1 << (center / 8)) != 0 {
+            let (kind, focus) = slot(v, i);
+            cell(c, i, kind, focus);
+          }
+        }
+      }
+      7 if self.dirty[158] != 0 => {
+        details(c, v);
+        c.rect(0, 182, 256, 2, NIGHT);
+      }
+      8 => {
+        self.phase = SCAN;
+        if self.dirty[184] == 0 { return false; }
+        footer(c, v);
+      }
+      _ => return false,
+    }
+    true
+  }
+
+  /// True means schedule another turn. One composition band or at most
+  /// 256 * 3 * 3 physical writes, including on the final (false) turn.
+  pub(crate) fn step(&mut self, mut put: impl FnMut(usize, usize, u32)) -> bool {
+    if self.phase == IDLE {
+      if !self.pending { return false; }
+      self.begin();
+    }
+    while self.phase < SCAN {
+      if self.compose() { return true; }
+    }
+    while self.scan < 208 && self.dirty[self.scan] == 0 { self.scan += 1; }
+    if self.scan < 208 {
+      let y = self.scan;
+      let mut mask = core::mem::take(&mut self.dirty[y]);
+      while mask != 0 {
+        let start = mask.trailing_zeros() as usize * 8;
+        mask &= mask - 1;
+        for x in start..start + 8 {
+          let color = self.canvas.get(x, y);
+          for dy in 0..3 {
+            for dx in 0..3 { put(3 * x + dx, 3 * y + dy, color); }
+          }
+        }
+      }
+      self.scan += 1;
+      if self.scan < 208 { return true; }
+    }
+    self.phase = IDLE;
+    self.pending
+  }
+}
+
+fn slot(v: &View, i: usize) -> (Option<Kind>, bool) {
+  let kind = if i < v.len { v.entries[i].map(|e| e.kind) } else { None };
+  (kind, i == v.selected)
+}
+
+#[cfg(test)]
+mod tests {
+  use super::*;
+  use crate::fs::Path;
+
+  const FRAME: usize = 768 * 624;
+
+  fn room() -> View {
+    let mut v = View::new();
+    v.mode = Mode::Room;
+    v.busy = false;
+    v.notice = None;
+    v.path = Path::parse("/").unwrap();
+    v.len = 30;
+    v.selected = 0;
+    for (i, entry) in v.entries.iter_mut().enumerate() {
+      let kind = [Kind::Directory, Kind::File, Kind::ReadOnly][i % 3];
+      *entry = Some(Info::fixture("Book_01.txt", kind, if i % 3 == 0 { 0 } else { 8192 }));
+    }
+    v
+  }
+
+  fn drain(r: &mut Renderer, mut put: impl FnMut(usize, usize, u32)) -> (usize, usize) {
+    let mut total = 0;
+    for turn in 1..=226 {
+      let mut writes = 0;
+      let more = r.step(|x, y, color| {
+        assert!(x < 768 && y < 624 && color <= 0xffffff);
+        writes += 1;
+        put(x, y, color);
+      });
+      assert!(writes <= 2304);
+      total += writes;
+      if !more { return (turn, total); }
+    }
+    panic!("single snapshot exceeded composition + scan budget");
+  }
+
+  fn render(r: &mut Renderer, v: &View) -> (usize, usize) {
+    assert!(r.submit(v));
+    drain(r, |_, _, _| {})
+  }
+
+  fn check_text(c: &Canvas, x: usize, y: usize, s: &[u8], ink: u32) {
+    for (i, ch) in s.iter().enumerate() {
+      for dx in 0..6 {
+        let bits = FONT[(ch - 32) as usize].get(dx).copied().unwrap_or(0);
+        for dy in 0..8 {
+          assert_eq!(c.get(x + 6 * i + dx, y + dy) == ink, bits & (1 << dy) != 0,
+            "glyph {ch} at {i}, {dx}:{dy}");
+        }
+      }
+    }
+  }
+
+  #[test]
+  fn printable_ascii_is_unique_with_baseline_descenders_and_safe_fallback() {
+    let mut c = Canvas::new();
+    assert_eq!(FONT[0], [0; 5]);
+    for (i, glyph) in FONT.iter().enumerate() {
+      assert!(!FONT[..i].contains(glyph));
+      let ch = [32 + i as u8];
+      c.rect(0, 0, 6, 8, NIGHT);
+      text(&mut c, 0, 0, &ch, WHITE);
+      check_text(&c, 0, 0, &ch, WHITE);
+    }
+    text(&mut c, 8, 0, &[0, 31, 127, 255], GOLD);
+    check_text(&c, 8, 0, b"????", GOLD);
+    assert_eq!(FONT[(b'_' - 32) as usize], [128; 5]);
+    assert_eq!(FONT[(b'|' - 32) as usize], [0, 0, 127, 0, 0]);
+  }
+
+  #[test]
+  fn integration_full_room_scales_exactly_and_identifies_objects() {
+    let mut r = Renderer::new();
+    let v = room();
+    assert!(r.submit(&v));
+    let mut n = 0;
+    let mut frame = vec![0; FRAME];
+    let result = drain(&mut r, |x, y, color| {
+      assert_eq!((x, y), ((n / 9 % 256) * 3 + n % 3, n / 2304 * 3 + n / 3 % 3));
+      frame[y * 768 + x] = color;
+      n += 1;
+    });
+    assert_eq!(result, (217, FRAME));
+    for (p, color) in frame.iter().enumerate() {
+      assert_eq!(*color, r.canvas.get(p % 768 / 3, p / 2304));
+    }
+    for (x, y, ink) in [(0, 0, BRASS), (16, 39, WHITE), (28, 49, GOLD),
+      (27, 57, 0x70b5ff), (42, 54, JADE), (74, 55, GOLD), (110, 55, ROSE)] {
+      assert_eq!(r.canvas.get(x, y), ink, "{x},{y}");
+    }
+    check_text(&r.canvas, 8, 161, b"Book_01.txt", WHITE);
+    check_text(&r.canvas, 8, 172, b"Directory", JADE);
+    check_text(&r.canvas, 206, 161, b"1", WHITE);
+    check_text(&r.canvas, 218, 161, b"30", WHITE);
+  }
+
+  #[test]
+  fn longest_path_metadata_empty_directory_and_context_actions() {
+    let mut r = Renderer::new();
+    let mut v = room();
+    let s = "/abcdefghijklmnopqrst/ABCDEFGHIJKLMNOPQRST/12345678901234567890/12345678901234567890/Last-0.txt";
+    assert_eq!(s.len(), 95);
+    v.path = Path::parse(s).unwrap();
+    v.mode = Mode::Menu;
+    render(&mut r, &v);
+    for (x, y, range) in [(44, 2, 0..34), (8, 12, 34..74), (8, 22, 74..95)] {
+      check_text(&r.canvas, x, y, &s.as_bytes()[range], WHITE);
+    }
+    check_text(&r.canvas, 10, 197, b"> E Enter     B Close", WHITE);
+    v.selected = 29;
+    v.entries[29] = Some(Info::fixture("Abc-0123456789_X.txt", Kind::ReadOnly, 8192));
+    render(&mut r, &v);
+    check_text(&r.canvas, 8, 161, b"Abc-0123456789_X.txt", WHITE);
+    check_text(&r.canvas, 8, 172, b"Sealed file", ROSE);
+    check_text(&r.canvas, 86, 172, b"8192 bytes", PAPER);
+    check_text(&r.canvas, 10, 197, b"> E Open      B Close", WHITE);
+    v.mode = Mode::Room;
+    v.len = 0;
+    v.selected = 0;
+    render(&mut r, &v);
+    check_text(&r.canvas, 8, 161, b"Empty directory", PAPER);
+    assert_eq!(r.canvas.get(27, 57), 0x70b5ff);
+    assert_ne!(r.canvas.get(42, 54), JADE);
+  }
+
+  #[test]
+  fn reader_all_rows_last_column_and_page_erasure() {
+    let mut v = room();
+    v.selected = 1;
+    v.mode = Mode::Reader;
+    v.page.number = 512;
+    v.page.more = true;
+    v.page.binary = false;
+    for (i, ch) in v.page.lines.iter_mut().flatten().enumerate() { *ch = 32 + (i % 95) as u8; }
+    let mut r = Renderer::new();
+    assert_eq!(render(&mut r, &v), (226, FRAME));
+    check_text(&r.canvas, 38, 13, b"512", PAPER);
+    for (i, line) in v.page.lines.iter().enumerate() {
+      check_text(&r.canvas, 8, 25 + 10 * i, line, NIGHT);
+    }
+    check_text(&r.canvas, 8, 187, b"More pages >", JADE);
+    v.page.lines[15].fill(b' ');
+    assert_eq!(render(&mut r, &v).1, 10 * 2304);
+    check_text(&r.canvas, 8, 175, &[b' '; 40], NIGHT);
+    v.page.more = false;
+    render(&mut r, &v);
+    check_text(&r.canvas, 8, 187, b"End of file", GOLD);
+    v.page.binary = true;
+    render(&mut r, &v);
+    check_text(&r.canvas, 8, 187, b"Binary data", ROSE);
+  }
+
+  #[test]
+  fn diagnostics_reject_invalid_indices_and_show_loading_and_errors() {
+    let mut r = Renderer::new();
+    let mut v = room();
+    v.len = usize::MAX;
+    assert!(!r.submit(&v));
+    v.len = 0;
+    v.selected = 1;
+    assert!(!r.submit(&v));
+    v.len = 1;
+    assert!(!r.submit(&v));
+    assert!(!r.step(|_, _, _| panic!()));
+    v.selected = 0;
+    v.busy = true;
+    render(&mut r, &v);
+    check_text(&r.canvas, 8, 187, b"Loading...", GOLD);
+    let error = "I/O error: 0123456789abcd";
+    v.busy = false;
+    v.notice = Some(error);
+    assert_eq!(render(&mut r, &v).1, 24 * 2304);
+    check_text(&r.canvas, 8, 187, error.as_bytes(), ROSE);
+    v.notice = None;
+    render(&mut r, &v);
+    check_text(&r.canvas, 8, 187, b"HOSFS  /  Read only", JADE);
+  }
+
+  #[test]
+  fn performance_static_storage_move_and_idle_budgets() {
+    static COLD: Renderer = Renderer::new();
+    assert!(core::mem::size_of_val(&COLD) <= 216 * 1024);
+    let mut r = Renderer::new();
+    let mut v = room();
+    render(&mut r, &v);
+    v.selected = 29;
+    let (turns, writes) = render(&mut r, &v);
+    assert_eq!(writes, (40 * 22 * 2 + 256 * 26) * 9);
+    assert!(turns <= 74);
+    for _ in 0..1000 {
+      assert!(!r.submit(&v));
+      assert!(!r.step(|_, _, _| panic!()));
+    }
+  }
+
+  #[test]
+  fn stress_mid_frame_submissions_never_tear_or_queue_obsolete_frames() {
+    let mut r = Renderer::new();
+    let first = room();
+    let mut v = first;
+    assert!(r.submit(&first));
+    let mut total = 0;
+    for turn in 0..217 {
+      assert!(r.step(|_, _, _| total += 1));
+      assert_eq!(r.current, first);
+      for i in 0..10 {
+        v.selected = (turn * 10 + i) % 30;
+        v.mode = if i % 2 == 0 { Mode::Reader } else { Mode::Menu };
+        assert!(r.submit(&v));
+      }
+    }
+    assert_eq!(total, FRAME);
+    assert!(drain(&mut r, |_, _, _| {}).1 < FRAME);
+    assert_eq!(r.current, v);
+    assert!(r.submit(&first));
+    assert!(r.submit(&v));
+    assert!(!r.step(|_, _, _| panic!()));
+  }
+
+  #[test]
+  fn stress_incremental_display_matches_fresh_paint_across_all_slots_and_modes() {
+    let mut v = room();
+    let mut r = Renderer::new();
+    let mut display = vec![0; 256 * 208];
+    for n in 0..90 {
+      v.selected = (n * 7) % 30;
+      v.mode = match n % 15 { 3 | 4 => Mode::Menu, 5 | 6 => Mode::Reader, _ => Mode::Room };
+      v.page.lines[n % 16][n % 40] = b'Z';
+      v.notice = if n % 4 == 0 { Some("Disk offline") } else { None };
+      v.path = Path::parse(if n % 7 == 0 { "/A/B" } else { "/" }).unwrap();
+      v.entries[n % 30] = Some(Info::fixture("A", Kind::File, n));
+      assert!(r.submit(&v));
+      drain(&mut r, |x, y, color| display[y / 3 * 256 + x / 3] = color);
+      let mut fresh = Renderer::new();
+      assert!(fresh.submit(&v));
+      fresh.begin();
+      while fresh.phase < SCAN { fresh.compose(); }
+      for (p, actual) in display.iter().enumerate() {
+        assert_eq!(*actual, fresh.canvas.get(p % 256, p / 256), "frame {n} pixel {p}");
+      }
+    }
+  }
+}

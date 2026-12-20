@@ -6,199 +6,78 @@
 
 //! GPIO driver
 
-#[cfg(feature = "bsp_rpi3")]
-use core::time::Duration;
-
-use tock_registers::{
-  interfaces::{
-    ReadWriteable,
-    Writeable,
-  },
-  register_bitfields,
-  register_structs,
-  registers::ReadWrite,
-};
-
 use crate::{
-  bsp::device_driver::common::MMIODerefWrapper,
+  bsp::device_driver::common::Mmio,
   driver,
-  synchronization::{
-    BootLock,
-    self,
-  },
+  synchronization::{BootLock, interface::Mutex},
 };
 
-register_bitfields! {
-  u32,
+// BCM2835 ARM Peripherals §6 and BCM2711 ARM Peripherals §5 (GPIO).
+const GPFSEL1: usize = 0x04;
+const UART_FIELDS: u32 = (0b111 << 12) | (0b111 << 15);
+const UART_ALT0: u32 = (0b100 << 12) | (0b100 << 15);
 
-  /// GPIO Function Select 1
-  GPFSEL1 [
-    /// Pin 15
-    FSEL15 OFFSET(15) NUMBITS(3) [
-      Input    = 0b000,
-      Output   = 0b001,
-      AltFunc0 = 0b100 // PL011 UART RX
-    ],
-
-    /// Pin 14
-    FSEL14 OFFSET(12) NUMBITS(3) [
-      Input    = 0b000,
-      Output   = 0b001,
-      AltFunc0 = 0b100 // PL011 UART TX
-    ]
-  ],
-
-  /// GPIO Pull-up/down Register
-  /// BCM2837 only
-  GPPUD [
-    /// Controls the actuation of the internal pull-up-down control line to ALL the GPIO pins
-    PUD OFFSET(0) NUMBITS(2) [
-      Off      = 0b00,
-      PullDown = 0b01,
-      PullUp   = 0b10
-    ]
-  ],
-
-  /// GPIO Pull-up/down Clock Register 0
-  /// BCM2837 only
-  GPPUDCLK0 [
-    /// Pin 15
-    PUDCLK15 OFFSET(15) NUMBITS(1) [
-      NoEffect    = 0,
-      AssertClock = 1
-    ],
-
-    /// Pin 14
-    PUDCLK14 OFFSET(14) NUMBITS(1) [
-      NoEffect    = 0,
-      AssertClock = 1
-    ]
-  ],
-
-  /// GPIO Pull-up / Pull-down Register 0
-  /// BCM2711 only
-  GPIO_PUP_PDN_CNTRL_REG0 [
-    /// Pin 15
-    GPIO_PUP_PDN_CNTRL15 OFFSET(30) NUMBITS(2) [
-      NoResistor = 0b00,
-      PullUp     = 0b01
-    ],
-
-    /// Pin 14
-    GPIO_PUP_PDN_CNTRL14 OFFSET(28) NUMBITS(2) [
-      NoResistor = 0b00,
-      PullUp     = 0b01
-    ]
-  ]
-}
-
-register_structs! {
-  #[allow(non_snake_case)]
-  RegisterBlock {
-    (0x00 => _reserved1),
-    (0x04 => GPFSEL1: ReadWrite<u32, GPFSEL1::Register>),
-    (0x08 => _reserved2),
-    (0x94 => GPPUD: ReadWrite<u32, GPPUD::Register>),
-    (0x98 => GPPUDCLK0: ReadWrite<u32, GPPUDCLK0::Register>),
-    (0x9c => _reserved3),
-    (0xe4 => GPIO_PUP_PDN_CNTRL_REG0: ReadWrite<u32, GPIO_PUP_PDN_CNTRL_REG0::Register>),
-    (0xe8 => @END),
-  }
-}
-
-/// Abstraction for the associated MMIO registers
-type Registers = MMIODerefWrapper<RegisterBlock>;
+#[cfg(feature = "bsp_rpi3")]
+type Registers = Mmio<0x9c>;
+#[cfg(feature = "bsp_rpi4")]
+type Registers = Mmio<0xe8>;
 
 struct GPIOInner {
   registers: Registers,
 }
 
-/// Representation of the GPIO hardware
 pub struct GPIO {
   inner: BootLock<GPIOInner>,
 }
 
 impl GPIOInner {
-  /// Create an instance
-  /// 
-  /// # Safety
-  /// - The caller must ensure a valid MMIO start address is specified
-  pub const unsafe fn new(mmio_start_addr: usize) -> Self {
-    Self {
-      registers: unsafe { Registers::new(mmio_start_addr) },
-    }
-  }
-
-  /// Disable pull-up/down on lins 14 and 15
   #[cfg(feature = "bsp_rpi3")]
-  fn disable_pud_14_15_bcm2837(&mut self) {
-    // The Linu x2837 GPIO driver waits 1 µs between steps
+  fn configure_pulls(&mut self) {
+    use core::time::Duration;
+    const GPPUD: usize = 0x94;
+    const GPPUDCLK0: usize = 0x98;
     const DELAY: Duration = Duration::from_micros(1);
 
-    self.registers.GPPUD.write(GPPUD::PUD::Off);
+    self.registers.write::<GPPUD>(0);
     crate::time::time_manager().spin_for(DELAY);
-
-    self.registers.GPPUDCLK0.write(
-      GPPUDCLK0::PUDCLK15::AssertClock
-      +
-      GPPUDCLK0::PUDCLK14::AssertClock
-    );
+    self.registers.write::<GPPUDCLK0>((1 << 14) | (1 << 15));
     crate::time::time_manager().spin_for(DELAY);
-
-    self.registers.GPPUD.write(GPPUD::PUD::Off);
-    self.registers.GPPUDCLK0.set(0);
+    self.registers.write::<GPPUD>(0);
+    self.registers.write::<GPPUDCLK0>(0);
   }
 
-  /// Disable pull-up/down on pins 14 and 15
   #[cfg(feature = "bsp_rpi4")]
-  fn disable_pud_14_15_bcm2711(&mut self) {
-    self.registers.GPIO_PUP_PDN_CNTRL_REG0.write(
-      GPIO_PUP_PDN_CNTRL_REG0::GPIO_PUP_PDN_CNTRL15::PullUp
-      +
-      GPIO_PUP_PDN_CNTRL_REG0::GPIO_PUP_PDN_CNTRL14::PullUp
-    );
+  fn configure_pulls(&mut self) {
+    const GPIO_PUP_PDN_CNTRL_REG0: usize = 0xe4;
+    // Preserve the existing full-register write: pull up 14/15, no pulls on 0–13.
+    self.registers.write::<GPIO_PUP_PDN_CNTRL_REG0>((1 << 28) | (1 << 30));
   }
 
-  /// Map PL011 UART as standard output
-  /// 
-  /// USB TX -> pin 14 (Pi RX)
-  /// USB RX -> pin 15 (Pi TX)
-  pub fn map_pl011_uart(&mut self) {
-    // Select the function for the pins
-    self.registers.GPFSEL1.modify(
-      GPFSEL1::FSEL15::AltFunc0
-      +
-      GPFSEL1::FSEL14::AltFunc0
-    );
-
-    // Disable pul-up/down on pins 14 and 15
-    #[cfg(feature = "bsp_rpi3")]
-    self.disable_pud_14_15_bcm2837();
-    #[cfg(feature = "bsp_rpi4")]
-    self.disable_pud_14_15_bcm2711();
+  fn map_pl011_uart(&mut self) {
+    // ALT0: GPIO14 TXD0, GPIO15 RXD0. Leave other pin functions untouched.
+    let old = self.registers.read::<GPFSEL1>();
+    self.registers.write::<GPFSEL1>((old & !UART_FIELDS) | UART_ALT0);
+    self.configure_pulls();
   }
 }
 
 impl GPIO {
   pub const COMPATIBLE: &'static str = "BCM GPIO";
 
-  /// Create and instance
-  /// 
   /// # Safety
-  /// - The caller must provide a valid MMIO start address
+  /// The caller must provide the uniquely owned, mapped GPIO register block.
   pub const unsafe fn new(mmio_start_addr: usize) -> Self {
     Self {
-      inner: BootLock::new(unsafe { GPIOInner::new(mmio_start_addr) }),
+      inner: BootLock::new(GPIOInner {
+        registers: unsafe { Registers::new(mmio_start_addr) },
+      }),
     }
   }
 
-  /// Concurrency-safe version of `GPIOInner.map_pl011_uart()`
   pub fn map_pl011_uart(&self) {
     self.inner.lock(|i| i.map_pl011_uart())
   }
 }
-
-use synchronization::interface::Mutex;
 
 impl driver::interface::DeviceDriver for GPIO {
   fn compatible(&self) -> &'static str { Self::COMPATIBLE }

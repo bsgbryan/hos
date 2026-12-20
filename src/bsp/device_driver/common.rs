@@ -4,36 +4,41 @@
 // Copyright (c) 2025 Bryan Maynard <bsgbryan@gmail.com>
 // Modified for HOS; based on Rust Raspberry Pi OS Tutorials.
 
-//! Common device driver code
+//! Word-wide device I/O. Volatile accesses are neither locks nor CPU barriers.
 
-use core::{
-  marker::PhantomData,
-  ops,
-};
-
-pub struct MMIODerefWrapper<T> {
-  start_addr: usize,
-  phantom: PhantomData<fn() -> T>,
+pub(crate) struct Mmio<const BYTES: usize> {
+  base: usize,
 }
 
-impl<T> MMIODerefWrapper<T> {
-  /// Create an instance
-  /// 
+impl<const BYTES: usize> Mmio<BYTES> {
   /// # Safety
-  /// 
-  /// Caller must provide a valid MMIO start address
-  pub const unsafe fn new(start_addr: usize) -> Self {
-    Self {
-      start_addr,
-      phantom: PhantomData,
-    }
+  /// Keep the entire device window mapped and owned for this handle's lifetime.
+  /// The device must tolerate the driver's aligned 32-bit accesses without
+  /// trapping. The driver supplies the register permissions and synchronization.
+  pub(crate) const unsafe fn new(base: usize) -> Self {
+    assert!(base % 4 == 0, "unaligned MMIO base");
+    assert!(BYTES >= 4 && base.checked_add(BYTES - 1).is_some(), "invalid MMIO window");
+    Self { base }
   }
-}
 
-impl<T> ops::Deref for MMIODerefWrapper<T> {
-  type Target = T;
+  #[inline]
+  fn address<const OFFSET: usize>(&self) -> *mut u32 {
+    const {
+      assert!(OFFSET % 4 == 0, "unaligned MMIO offset");
+      assert!(BYTES >= 4 && OFFSET <= BYTES - 4, "register outside MMIO window");
+    }
+    (self.base + OFFSET) as *mut u32
+  }
 
-  fn deref(&self) -> &Self::Target {
-    unsafe { &*(self.start_addr as *const _) }
+  #[inline]
+  pub(crate) fn read<const OFFSET: usize>(&self) -> u32 {
+    // SAFETY: the constructor guarantees the mapping; address checks the word.
+    unsafe { self.address::<OFFSET>().read_volatile() }
+  }
+
+  #[inline]
+  pub(crate) fn write<const OFFSET: usize>(&self, value: u32) {
+    // SAFETY: same window and alignment guarantees as read.
+    unsafe { self.address::<OFFSET>().write_volatile(value) }
   }
 }

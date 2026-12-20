@@ -15,8 +15,8 @@
 
 use core::arch::global_asm;
 
-use aarch64_cpu::registers::*;
-use tock_registers::interfaces::Writeable;
+#[path = "boot_controls.rs"]
+mod controls;
 
 // Assembly counterpart to this file.
 global_asm!(
@@ -58,33 +58,21 @@ unsafe extern "C" fn _worker_rust(stack: u64, core: usize) -> ! {
 /// - The hardware state of EL1 must be prepared in a sound way
 #[inline(always)]
 unsafe fn prepare_el2_to_el1_transition(stack: u64, entry: extern "C" fn(usize) -> !) {
-  // Enable timer counter registers for EL1
-  CNTHCTL_EL2.write(
-    CNTHCTL_EL2::EL1PCEN::SET
-    +
-    CNTHCTL_EL2::EL1PCTEN::SET
-  );
-
-  // No offset for reading the counters
-  CNTVOFF_EL2.set(0);
-
-  // Set EL1 execution state to AArch64
-  HCR_EL2.write(HCR_EL2::RW::EL1IsAarch64);
-
-  // Setup a simulated exception return
-  // 1. Fake a saved program status where all interrupts were masked and SP_EL1 was used as a stack pointer
-  SPSR_EL2.write(
-    SPSR_EL2::D::Masked +
-    SPSR_EL2::A::Masked +
-    SPSR_EL2::I::Masked +
-    SPSR_EL2::F::Masked +
-    SPSR_EL2::M::EL1h,
-  );
-
-  // 2. Choose the EL1 entry for this core.
-  ELR_EL2.set(entry as *const () as u64);
-
-  // 3. Setup SP_EL1 (stack pointer) - which will be used by EL1 once we "return" to it
-  //    Since there are no plans to ever return to EL2 we use re-use EL2's stack for EL1
-  SP_EL1.set(stack);
+  // Each core returns to its own EL1 entry, reusing its private EL2 stack.
+  unsafe {
+    core::arch::asm!(
+      "msr cnthctl_el2, {timer}",
+      "msr cntvoff_el2, xzr",
+      "msr hcr_el2, {execution}",
+      "msr spsr_el2, {status}",
+      "msr elr_el2, {entry}",
+      "msr sp_el1, {stack}",
+      timer = in(reg) controls::CNTHCTL_EL2,
+      execution = in(reg) controls::HCR_EL2,
+      status = in(reg) controls::SPSR_EL2,
+      entry = in(reg) entry as *const () as u64,
+      stack = in(reg) stack,
+      options(nostack, preserves_flags),
+    );
+  }
 }

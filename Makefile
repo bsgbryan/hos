@@ -228,6 +228,14 @@ test_unit:
 	@mkdir -p target
 	@rustc --edition=2024 -D warnings --test tests/unit.rs -o target/unit-tests
 	@target/unit-tests
+	@rustc --edition=2024 -D warnings --test tests/register_io.rs --cfg 'feature="bsp_$(BSP)"' -o target/register-io-$(BSP)
+	@target/register-io-$(BSP)
+	@rustc --edition=2024 -D warnings --test tests/descriptors.rs -o target/descriptors
+	@target/descriptors
+	@rustc --edition=2024 -D warnings --test tests/status.rs -o target/status-tests
+	@target/status-tests
+	@rustc --edition=2024 -D warnings --test tests/controls.rs -o target/control-tests
+	@target/control-tests
 
 test_boot: $(KERNEL_BIN)
 	@python3 tests/boot.py $(QEMU_BINARY) $(TEST_MACHINE) $(KERNEL_BIN) normal

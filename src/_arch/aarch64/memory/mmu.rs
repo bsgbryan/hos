@@ -13,17 +13,11 @@
 //! Since arch modules are imported into generic modules using the path attribute,
 //! the path of this file is: `crate::memory::mmu::arch_mmu`
 
-use core::intrinsics::unlikely;
+use core::{arch::asm, intrinsics::unlikely};
 
-use aarch64_cpu::{
-  asm::barrier,
-  registers::*,
-};
-use tock_registers::interfaces::{
-  ReadWriteable,
-  Readable,
-  Writeable,
-};
+#[path = "mmu_controls.rs"]
+mod controls;
+pub use controls::mair;
 
 use crate::{
   bsp,
@@ -54,11 +48,11 @@ pub fn verify_translation(addr: usize, mapping: crate::common::BootMapping) -> R
 pub type Granule512MiB = TranslationGranule<{ 512 * 1024 * 1024 }>;
 pub type Granule64KiB  = TranslationGranule<{  64 * 1024        }>;
 
-/// Constants for indexing into the MAIR_EL1
-#[allow(dead_code)]
-pub mod mair {
-  pub const DEVICE: u64 = 0;
-  pub const NORMAL: u64 = 1;
+#[inline(always)]
+fn sctlr() -> u64 {
+  let value: u64;
+  unsafe { asm!("mrs {}, sctlr_el1", out(reg) value, options(nostack, preserves_flags)) };
+  value
 }
 
 /// The kernel translation tables
@@ -83,68 +77,31 @@ impl<const AS_SIZE: usize> memory::mmu::AddressSpace<AS_SIZE> {
 
 impl MemoryManagementUnit {
   fn activate(&self, base: u64) -> Result<(), MMUEnableError> {
-    TTBR0_EL1.set_baddr(base);
+    unsafe { asm!("msr ttbr0_el1, {}", in(reg) controls::ttbr0(base), options(nostack, preserves_flags)) };
 
     self.configure_translation_control();
 
     // Force all previous changes to be seen before the MMU is enabled
-    barrier::isb(barrier::SY);
+    unsafe { asm!("isb", options(nostack, preserves_flags)) };
 
-    // Enable the MMU and turn on data and instruction caching
-    SCTLR_EL1.modify(
-      SCTLR_EL1::M::Enable
-      +
-      SCTLR_EL1::C::Cacheable
-      +
-      SCTLR_EL1::I::Cacheable
-    );
+    // Preserve all other control bits and synchronize before reading back.
+    let value = sctlr() | controls::MMU_AND_CACHES;
+    unsafe { asm!("msr sctlr_el1, {}", "isb", in(reg) value, options(nostack, preserves_flags)) };
 
-    // Force the MMU init to complete before next instruction
-    barrier::isb(barrier::SY);
-
-    if !SCTLR_EL1.matches_all(SCTLR_EL1::M::Enable + SCTLR_EL1::C::Cacheable + SCTLR_EL1::I::Cacheable) {
+    if !controls::enabled(sctlr()) {
       return Err(MMUEnableError::Other("MMU or caches not enabled"));
     }
     Ok(())
   }
 
-  /// Serup function for the MAIR_EL1 register
   fn set_up_mair(&self) {
-    // Define the memory types being mapped
-    MAIR_EL1.write(
-      // Attribute 1: Cacheable normal DRAM
-      MAIR_EL1::Attr1_Normal_Outer::WriteBack_NonTransient_ReadWriteAlloc
-      +
-      MAIR_EL1::Attr1_Normal_Inner::WriteBack_NonTransient_ReadWriteAlloc
-      +
-      // Attribute 0: Device
-      MAIR_EL1::Attr0_Device::nonGathering_nonReordering_EarlyWriteAck
-    );
+    unsafe { asm!("msr mair_el1, {}", in(reg) controls::MAIR, options(nostack, preserves_flags)) };
   }
 
   /// Configure various settings for stage 1 of the EL1 translation regime
   fn configure_translation_control(&self) {
-    let t0sz = (64 - bsp::memory::mmu::KernelAddrSpace::SIZE_SHIFT) as u64;
-
-    TCR_EL1.write(
-      TCR_EL1::TBI0::Used
-      +
-      TCR_EL1::IPS::Bits_40
-      +
-      TCR_EL1::TG0::KiB_64
-      +
-      TCR_EL1::SH0::Inner
-      +
-      TCR_EL1::ORGN0::WriteBack_ReadAlloc_WriteAlloc_Cacheable
-      +
-      TCR_EL1::IRGN0::WriteBack_ReadAlloc_WriteAlloc_Cacheable
-      +
-      TCR_EL1::A1::TTBR0
-      +
-      TCR_EL1::T0SZ.val(t0sz)
-      +
-      TCR_EL1::EPD1::DisableTTBR1Walks
-    );
+    const TCR: u64 = controls::tcr(bsp::memory::mmu::KernelAddrSpace::SIZE_SHIFT);
+    unsafe { asm!("msr tcr_el1, {}", in(reg) TCR, options(nostack, preserves_flags)) };
   }
 }
 
@@ -158,7 +115,9 @@ impl memory::mmu::interface::MMU for MemoryManagementUnit {
     if unlikely(self.is_enabled()) { return Err(MMUEnableError::AlreadyEnabled); }
 
     // Fail early if translation granule is not supported
-    if unlikely(!ID_AA64MMFR0_EL1.matches_all(ID_AA64MMFR0_EL1::TGran64::Supported)) {
+    let mmfr0: u64;
+    unsafe { asm!("mrs {}, id_aa64mmfr0_el1", out(reg) mmfr0, options(nostack, preserves_flags)) };
+    if unlikely(!controls::supports_64k(mmfr0)) {
       return Err(MMUEnableError::Other("Translation granule not supported by hardware"));
     }
 
@@ -170,7 +129,7 @@ impl memory::mmu::interface::MMU for MemoryManagementUnit {
     // writes are permitted once the hardware can walk these tables.
     let tables = unsafe { &mut *tables_ptr };
     unsafe { tables.populate_tt_entries(frames) }.map_err(MMUEnableError::Other)?;
-    barrier::dsb(barrier::SY);
+    unsafe { asm!("dsb sy", options(nostack, preserves_flags)) };
     let base = tables.phys_base_address();
     // The spin table becomes inaccessible once the null guard goes live.
     unsafe { bsp::cpu::release_workers() };
@@ -178,7 +137,7 @@ impl memory::mmu::interface::MMU for MemoryManagementUnit {
   }
 
   #[inline(always)]
-  fn is_enabled(&self) -> bool { SCTLR_EL1.matches_all(SCTLR_EL1::M::Enable) }
+  fn is_enabled(&self) -> bool { sctlr() & controls::MMU != 0 }
 }
 
 /// # Safety

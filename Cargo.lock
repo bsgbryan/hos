@@ -16,7 +16,6 @@ name = "hos"
 version = "0.18.0"
 dependencies = [
  "aarch64-cpu",
- "tock-registers",
 ]
 
 [[package]]

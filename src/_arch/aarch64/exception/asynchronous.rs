@@ -11,43 +11,19 @@
 //! Since modules are imported into generic modules using the path attribute,
 //! the path of this file is: `crate::exception::asynchronous::arch_asynchronous`
 
-use aarch64_cpu::registers::*;
-use tock_registers::interfaces::Readable;
+use crate::exception::arch_exception::status::{DEBUG, SERROR, IRQ, FIQ, masked, mask_str};
 
-trait DaifField {
-  fn daif_field() -> tock_registers::fields::Field<u64, DAIF::Register>;
-}
-
-struct Debug;
-struct SError;
-struct IRQ;
-struct FIQ;
-
-impl DaifField for Debug {
-  fn daif_field() -> tock_registers::fields::Field<u64, DAIF::Register> { DAIF::D }
-}
-
-impl DaifField for SError {
-  fn daif_field() -> tock_registers::fields::Field<u64, DAIF::Register> { DAIF::A }
-}
-
-impl DaifField for IRQ {
-  fn daif_field() -> tock_registers::fields::Field<u64, DAIF::Register> { DAIF::I }
-}
-
-impl DaifField for FIQ {
-  fn daif_field() -> tock_registers::fields::Field<u64, DAIF::Register> { DAIF::F }
-}
-
-fn is_masked<T>() -> bool
-where T: DaifField {
-  DAIF.is_set(T::daif_field())
+#[inline]
+fn is_masked(mask: u64) -> bool {
+  let daif;
+  unsafe { core::arch::asm!("mrs {}, DAIF", out(reg) daif, options(nostack, preserves_flags)) };
+  masked(daif, mask)
 }
 
 pub struct Local;
 
 impl crate::interrupt::LocalIrq for Local {
-  fn masked(&self) -> bool { is_masked::<IRQ>() }
+  fn masked(&self) -> bool { is_masked(IRQ) }
 
   fn mask(&self) {
     // No `nomem`: queue accesses must not move across the critical section.
@@ -67,10 +43,8 @@ impl crate::interrupt::LocalIrq for Local {
 pub fn print_state() {
   use crate::info;
 
-  let to_mask_str = |s| -> _ { if s { "Masked"} else { "Unmasked"} };
-
-  info!("\tDebug:  {}", to_mask_str(is_masked::<Debug>()));
-  info!("\tSError: {}", to_mask_str(is_masked::<SError>()));
-  info!("\tIRQ:    {}", to_mask_str(is_masked::<IRQ>()));
-  info!("\tFIQ:    {}", to_mask_str(is_masked::<FIQ>()));
+  info!("\tDebug:  {}", mask_str(is_masked(DEBUG)));
+  info!("\tSError: {}", mask_str(is_masked(SERROR)));
+  info!("\tIRQ:    {}", mask_str(is_masked(IRQ)));
+  info!("\tFIQ:    {}", mask_str(is_masked(FIQ)));
 }

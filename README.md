@@ -1,6 +1,8 @@
 # Welcome!
 
-Hello there and welcome to HOS, thank you for stopping by!
+If you’ve ever pressed a key and wondered how a sleeping computer knows you’re there, welcome. We built a little operating system where you can follow the answer all the way from the hardware interrupt to the letter coming back to your terminal.
+
+[Follow one keypress through HOS](ARCHITECTURE.md), or [walk into the village](#play-the-village-desktop) if you’d rather start by playing.
 
 Head over to the [Wiki](https://github.com/bsgbryan/hos/wiki) for info and/or if you're interested in contributing!
 

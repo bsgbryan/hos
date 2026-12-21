@@ -2,6 +2,7 @@ path	group	kind	sha256
 .gitignore	integration	metadata	-
 .zed/settings.json	integration	metadata	-
 AGENTS.md	integration	document	-
+ARCHITECTURE.md	integration	document	-
 CONTRIBUTING.md	integration	document	-
 Cargo.lock	integration	metadata	-
 Cargo.toml	integration	metadata	-

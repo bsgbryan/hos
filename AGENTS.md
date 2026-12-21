@@ -30,7 +30,7 @@ HOS is an experimental gaming operating system built from scratch in Rust. The [
 
 ## Working on the kernel today
 
-[README.md](README.md#status) describes the current bare-metal AArch64 kernel. The game runtime, playable UI, and handheld support are goals, not existing capabilities. Keep changes compatible with the current target rather than assuming a hosted Rust environment or a global heap.
+[README.md](README.md#status) describes the current bare-metal AArch64 kernel. The default image echoes serial input. Opt-in simulation, adventure and playable village desktop images exist; a general game SDK, physical-board validation and handheld support remain goals. Keep changes compatible with the current target rather than assuming a hosted Rust environment or a global heap.
 
 - Keep cooperative work bounded and nonblocking. Core 0 owns the UART and alarm scheduler; cores 1–3 run pinned jobs. Defer application work out of interrupt handlers and preserve tickless idle.
 - Make resource limits and exhaustion behavior explicit. Transfer ownership across cores through channels or synchronized storage. Masking local interrupts alone does not protect shared state from other cores.
@@ -50,3 +50,24 @@ Select exactly one board feature (`bsp_rpi3` or `bsp_rpi4`), never `--all-featur
 
 - Run `make test_unit` for host tests and `make test_diagnostics` for board selection checks.
 - For kernel behavior changes, use the relevant [boot tests](https://github.com/bsgbryan/hos/wiki/Boot-validation). Run `make test BSP=rpi3` and `make test BSP=rpi4` for full coverage of both emulated boards.
+
+## Write as though we’re exploring the machine together
+
+Bryan wants the same kindness, curiosity and technical care in our public writing as in a good design discussion. Start with something a reader can picture: *If a key arrives just as the CPU goes to sleep, who wakes it up?* Give them room to predict the answer. Follow a real byte through the code. Explain the surprising part, then name the mechanism. An analogy is a way in; say where it stops working. Never call a hard step obvious or make a newcomer pay an acronym tax. Define terms as they become useful.
+
+Let enthusiasm come from the discovery. A little humor is welcome; never at the reader’s expense. Use “we” for work we can substantiate. Preserve personal passages, credit Bryan’s decisions and AI assistance accurately, and never invent memories, failed experiments or quotations. Explain what we tried, the alternative we passed over, what would change our mind and what remains a hypothesis. Ask Bryan when the audience, public promise or story is unclear. Don’t trade precision for excitement.
+
+### Give each kind of writing a job
+
+- **README:** welcome a curious player or kernel hacker. Offer a quick, safe first win and the next question. Distinguish default boot from optional images. Warn before a command touches media.
+- **Wiki and tutorials:** teach one idea at a time. Start with a prediction, trace the real path, give prerequisites, a reproducible experiment, expected observations, a failure to investigate and a next link. Let readers see enough to build their own version.
+- **Architecture and decisions:** map ownership, memory, interrupts, queues, scheduling and trust. Explain why, what a simpler design would lose, and where a different board might change the answer. Start with [one keypress](ARCHITECTURE.md).
+- **Specifications:** distinguish required, permitted, forbidden and proposed behavior. Pin versions, units, layouts, alignment, ordering, capacity, overflow, failure, recovery and compatibility. Give a valid example and a counterexample. Keep one authoritative contract; link instead of copying it.
+- **API references and rustdoc:** help someone make the next correct call. Include a real caller, allowed cores and contexts, ownership before and after rejection, blocking or yielding, callback timing, safety conditions, errors and retry rules. Never confuse FIFO acceptance with bytes reaching a wire.
+- **Validation, troubleshooting and release notes:** lead with the symptom or changed behavior; give a safe check, expected evidence, recovery and migration implications. Label host, board, image, toolchain, workload and units. Distinguish source inspection, compilation, emulation and hardware. Say what a green test cannot establish.
+- **Code comments:** explain a non-obvious invariant, race, hardware quirk, safety precondition or reason an apparently simpler approach fails, close to the code it protects. Keep attribution. Don’t translate Rust line by line.
+- **Commits:** give the next maintainer a searchable, imperative subject such as “Keep a keypress from getting lost as core 0 sleeps”. For significant work, tell the short story: symptom, stakes, choice and rejected alternative, observable change, evidence, limitations and any migration or credit. Keep small fixes small. No invented results, private conversation or obligatory cheerleading. This is guidance, not permission to commit.
+
+### Draw what words struggle to show
+
+Use small, labeled Mermaid diagrams: a flowchart for ownership, a sequence for an interrupt race, a state diagram for legal transitions. Pair each with a plain-language takeaway and a different view such as a byte trace, capacity table or runnable check. Use real units and baselines, not decorative charts. Keep labels readable on narrow screens, avoid color-only meaning and give a text equivalent. Mark proposals explicitly. Check names against code, links, examples, Markdown and diagram rendering where available; report what wasn’t rendered. Update affected guides, wiki, contracts and tests together, flag unpublished work, and leave unrelated personal writing alone.

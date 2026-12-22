@@ -28,6 +28,12 @@ HOS is an experimental gaming operating system built from scratch in Rust. The [
 - **Start with Raspberry Pi**, then expand to retro handhelds such as the Miyoo Mini.
 - **Build a fast, enjoyable system that people can learn from.** Explain non-obvious design decisions, hardware constraints, and tradeoffs patiently so newcomers can follow the work and learn to build their own OS.
 
+## A native window into a world
+
+Bryan wants HOS to host worlds that continue without viewers. Keep participation optional and distinguish presentation fidelity from authoritative state. The proposed [Legion roadmap](https://github.com/bsgbryan/legion/wiki/Build-pipeline) puts the world contract first (29), Frea next (30), HOS application integration at 31 and the island at 32. None changes the current core pin or authorizes an SDK.
+
+Treat Raspberry Pi as the first platform. Keep board registers, interrupt mechanisms, DMA and memory assumptions out of portable contracts. Longer-term interests include x86-64, large memory, NVMe and GPU acceleration. Investigate hardware, firmware rights and measured costs before committing to a backend. SPIR-V is an intermediate representation, not a driver. See [the hardware outlook](https://github.com/bsgbryan/hos/wiki/Legion-and-HOS#beyond-the-first-board).
+
 ## Working on the kernel today
 
 [README.md](README.md#status) describes the current bare-metal AArch64 kernel. The default image echoes serial input. Opt-in simulation, adventure and playable village desktop images exist; a general game SDK, physical-board validation and handheld support remain goals. Keep changes compatible with the current target rather than assuming a hosted Rust environment or a global heap.

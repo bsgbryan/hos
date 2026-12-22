@@ -125,6 +125,10 @@ HOS v0.33.0 pins `bsgbryan-legion` v0.1.0 at `58e3a396032e735eb9a30bcf1e20c832aa
 
 Bryan Maynard requested a warm, evidence-led teaching voice and illustrated guides. ChatGPT extends the existing HOS integration documentation at `78bfd5d` in `AGENTS.md`, `README.md`, `ARCHITECTURE.md` (kernel tour and adapter contract), `LICENSES/inventory.tsv` and this record. Companion edits to existing HOS wiki pages `Home.md`, `UART-interrupts-and-idle.md` and `Legion-and-HOS.md` start at `8b8888d`. Original prose and diagrams based on the HOS interrupt, scheduler, UART and ECS sources and tests, including the documented tutorial lineage; retain [upstream credits](THIRD_PARTY.md). Existing HOS documentation terms apply as recorded in `LICENSING.md`; no new software, imported content, licensing decision, distribution or changed grant. Wiki publication is separate.
 
+## HOS as a world host
+
+Bryan Maynard set the long-term goal of a native host for persistent worlds across diverse bare-metal hardware. ChatGPT extended the existing HOS integration documentation from `6343e09` in `AGENTS.md` and `PROVENANCE.md` and the companion wiki from `a01d6a7` in `Legion-and-HOS.md`. Original roadmap and host design notes under the current documentation terms in `LICENSING.md`; no imported material, driver, new permission or changed grant.
+
 ## Before distributing
 
 Ship the relevant source and runtime notices alongside the raw image, not just in a Git checkout: [MIT](LICENSE-MIT), [Apache-2.0](LICENSE-APACHE), [third-party credits](THIRD_PARTY.md), and [compiler-builtins terms](LICENSES/Rust-compiler-builtins.txt). Preserve the notices in source distributions. Refresh the inventory for any new version, toolchain, bundled firmware, board files, SDK or host tools. No firmware, physical device, third-party chainloader, or commercial bundle was audited. LTO can obscure origins. Do not treat these checks as an exhaustive license scan or as authority to relicense the tree.

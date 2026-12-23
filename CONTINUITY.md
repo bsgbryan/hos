@@ -1,0 +1,17 @@
+# Back at the serial console
+
+If nobody presses a key and no work is due, should an empty world wake the Pi fifty times a second? No. The optional simulation’s clock is not the kernel’s default schedule.
+
+## Where to resume
+
+**Implemented · HOS 0.33.0, source baseline `6bbb018`, 2026-12-22.** Check `git --no-optional-locks status -sb`, `git log -1` and the relevant diff before relying on this snapshot. The [normal image](README.md#status) echoes serial input. Simulation, adventure and a playable village desktop are opt-in. Pi 3 and Pi 4 have QEMU evidence, not physical-board validation. Check which image, board and storage the task concerns before building. Protect local save media.
+
+- **One key:** follow [the interrupt and wakeup](ARCHITECTURE.md#the-knock-that-almost-got-lost). Core 0 owns the UART and scheduling; workers exchange bounded work. Local interrupt masking is not cross-core synchronization.
+- **One tick:** [the adapter](src/ecs.rs) owns the HOS queue and wakeups. Legion owns typed storage, queries and deferred changes. Finish pending work first. The [manifest](Cargo.toml) and [lock](Cargo.lock) pin Legion core 0.1.0 at `58e3a396032e735eb9a30bcf1e20c832aaa27181` deliberately. [Why the extraction stopped there](PROVENANCE.md#legion-extraction-decision--phase-23).
+- **One future world:** native application hosting is proposed for Phase 31, not a dependency update. Keep input, pacing and presentation on the host. A cheaper view cannot change history or disclose hidden facts. Board drivers, DMA, memory budgets and measured performance need independent evidence. Don’t turn a GPU intermediate format into a promise of hardware support.
+
+## Before moving the checkpoint
+
+Follow [project rules](AGENTS.md) and [licensing review](LICENSING.md). For behavior, use the five required test categories and both board suites sequentially with exactly one board feature. For documentation, check links, inventory and `make test_licensing`. Verify the separate wiki and actual upstream tips before an authorized publication; a tracking branch can be stale.
+
+Replace dated status when a milestone changes. Cite the revision, what ran, where it ran, remaining gaps and the next **proposed** decision. Prefer fresh evidence to a handoff; surface contradictions. Keep private notes and transcripts out of Git. This guide is not a contract or permission to ship.

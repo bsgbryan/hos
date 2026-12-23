@@ -1,5 +1,11 @@
 # HOS project context
 
+## Starting or resuming
+
+Start with the current request. Once per session, where the local owner has opted in for this workspace, consult their owner-only `~/.config/mira-context/MIRA.md` if available and permitted. Keep it private; never copy it into project files. Skip absent or untrusted local guidance. No profile is required or grants authority.
+
+For a handoff or next phase, read [CONTINUITY.md](CONTINUITY.md), check the working tree, HEAD and relevant sources, then follow only the links the task needs. Keep all mandatory checks below. Don’t infer hardware support or a new pin from a roadmap.
+
 ## How development works
 
 ChatGPT drives the day-to-day technical development of HOS. Bryan Maynard sets the project's goals and priorities and relies on ChatGPT's expertise to propose architecture, write Rust code, debug problems, and design and run tests.

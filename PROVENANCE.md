@@ -129,6 +129,10 @@ Bryan Maynard requested a warm, evidence-led teaching voice and illustrated guid
 
 Bryan Maynard set the long-term goal of a native host for persistent worlds across diverse bare-metal hardware. ChatGPT extended the existing HOS integration documentation from `6343e09` in `AGENTS.md` and `PROVENANCE.md` and the companion wiki from `a01d6a7` in `Legion-and-HOS.md`. Original roadmap and host design notes under the current documentation terms in `LICENSING.md`; no imported material, driver, new permission or changed grant.
 
+## Resuming kernel work
+
+Bryan Maynard requested a small, verifiable handoff across sessions. ChatGPT extended the existing HOS integration documentation at `6bbb018`: `AGENTS.md` points to `CONTINUITY.md`, `LICENSES/inventory.tsv` registers that guide and `PROVENANCE.md` records the review. Original guidance from the HOS status, architecture and Phase 23 dependency decision. Existing documentation terms in `LICENSING.md` and upstream notices remain unchanged. No outside material, personal records, executable behavior, pin change, new component or release permission.
+
 ## Before distributing
 
 Ship the relevant source and runtime notices alongside the raw image, not just in a Git checkout: [MIT](LICENSE-MIT), [Apache-2.0](LICENSE-APACHE), [third-party credits](THIRD_PARTY.md), and [compiler-builtins terms](LICENSES/Rust-compiler-builtins.txt). Preserve the notices in source distributions. Refresh the inventory for any new version, toolchain, bundled firmware, board files, SDK or host tools. No firmware, physical device, third-party chainloader, or commercial bundle was audited. LTO can obscure origins. Do not treat these checks as an exhaustive license scan or as authority to relicense the tree.

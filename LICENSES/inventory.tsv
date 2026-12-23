@@ -3,6 +3,7 @@ path	group	kind	sha256
 .zed/settings.json	integration	metadata	-
 AGENTS.md	integration	document	-
 ARCHITECTURE.md	integration	document	-
+CONTINUITY.md	integration	document	-
 CONTRIBUTING.md	integration	document	-
 Cargo.lock	integration	metadata	-
 Cargo.toml	integration	metadata	-

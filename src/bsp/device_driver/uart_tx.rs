@@ -55,6 +55,8 @@ pub fn disarm(regs: &impl Registers) {
 /// One MIS snapshot for both sources. Only the IRQ acknowledges TX.
 pub fn service(regs: &impl Registers, receive: impl FnOnce(u32) -> bool) -> (bool, bool) {
   let status = regs.status();
+  #[cfg(feature = "uart_trial")]
+  crate::runtime::trial::COUNTERS.interrupt(status);
   let tx = status & TX != 0;
   if tx {
     disarm(regs);

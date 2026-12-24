@@ -40,6 +40,9 @@ pub fn handle_irq() -> Result<(), u32> {
 
 static PL011_UART: device_driver::PL011Uart = unsafe { device_driver::PL011Uart::new(mmio::PL011_UART_START) };
 
+#[cfg(feature = "uart_trial")]
+pub(crate) fn uart_drops() -> usize { PL011_UART.drops() }
+
 /// Non-transferable access to the asynchronous half of the console writer.
 pub(crate) struct Transmitter(core::marker::PhantomData<*mut ()>);
 
@@ -50,7 +53,12 @@ impl Transmitter {
     Ok(Self(core::marker::PhantomData))
   }
 
-  pub(crate) fn try_tx(&self, byte: u8) -> bool { PL011_UART.try_tx(byte) }
+  pub(crate) fn try_tx(&self, byte: u8) -> bool {
+    let accepted = PL011_UART.try_tx(byte);
+    #[cfg(feature = "uart_trial")]
+    crate::runtime::trial::COUNTERS.transmit(accepted);
+    accepted
+  }
   pub(crate) fn arm(&self) -> bool { PL011_UART.arm_tx() }
   pub(crate) fn disarm(&self) { PL011_UART.disarm_tx(); }
 }

@@ -7,6 +7,8 @@ pub(crate) mod completion;
 #[cfg(feature = "channel_test")]
 mod channel_test;
 mod echo;
+#[cfg(feature = "uart_trial")]
+pub(crate) mod trial;
 #[cfg(feature = "explorer")]
 mod explorer;
 #[cfg(all(feature = "simulation", not(feature = "desktop")))]
@@ -104,7 +106,11 @@ impl Clock for TimeManager {
 }
 
 fn dispatch<const N: usize>(scheduler: &mut Scheduler<'_, TimeManager, N>) {
-  if let Err((id, error)) = scheduler.round(&Local) {
+  #[cfg(feature = "uart_trial")]
+  let irq = trial::Measured(Local, &trial::COUNTERS);
+  #[cfg(not(feature = "uart_trial"))]
+  let irq = Local;
+  if let Err((id, error)) = scheduler.round(&irq) {
     #[cfg(feature = "simulation")]
     if id == 0 {
       #[cfg(not(feature = "desktop"))]
@@ -133,8 +139,17 @@ pub fn run(uart: &'static dyn All) -> ! {
   let mut echo = explorer::desktop(uart, &mut shelves, &mut arcade);
   #[cfg(not(any(feature = "simulation", feature = "explorer")))]
   let mut state = echo::Echo::default();
-  #[cfg(not(any(feature = "simulation", feature = "explorer")))]
+  #[cfg(not(any(feature = "simulation", feature = "explorer", feature = "uart_trial")))]
   let mut echo = || state.step(|| uart.try_read_char(), crate::io::echo);
+  #[cfg(feature = "uart_trial")]
+  let mut remaining = trial::LENGTH;
+  #[cfg(feature = "uart_trial")]
+  let mut echo = || state.step(|| {
+    if remaining == 0 { return None; }
+    let byte = uart.try_read_char()?;
+    remaining -= 1;
+    Some(byte)
+  }, crate::io::echo);
   #[cfg(all(feature = "simulation", not(feature = "desktop")))]
   let mut simulation_stores = simulation::Stores::default();
   #[cfg(all(feature = "simulation", not(feature = "desktop")))]
@@ -197,7 +212,37 @@ pub fn run(uart: &'static dyn All) -> ! {
     }
     #[cfg(any(feature = "graphics", feature = "explorer"))]
     wake_console();
-    crate::info!("HOS ready: UART echo");
-    loop { dispatch(&mut scheduler); }
+    #[cfg(not(feature = "uart_trial"))]
+    {
+      crate::info!("HOS ready: UART echo");
+      loop { dispatch(&mut scheduler); }
+    }
+    #[cfg(feature = "uart_trial")]
+    {
+      use crate::{bsp::driver::uart_drops, interrupt::LocalIrq, io};
+      let drops = Local.with_masked(|| {
+        uart.clear_rx();
+        trial::COUNTERS.reset();
+        uart_drops()
+      });
+      crate::info!("HOS trial: U1 ready 128");
+      // Only echo owns async TX in this image. Wait for actual acceptance,
+      // not just 128 input bytes or a successful submission to the queue.
+      let values = loop {
+        dispatch(&mut scheduler);
+        let sample = Local.with_masked(|| {
+          let tx = io::stats();
+          if tx.bytes != trial::LENGTH as u64 { return None; }
+          let turns = [scheduler.tasks[0].stats.runs, scheduler.tasks[IO_TASK].stats.runs];
+          Some(trial::COUNTERS.snapshot(uart_drops().saturating_sub(drops), turns, tx))
+        });
+        if let Some(sample) = sample { break sample; }
+      };
+      let mut summary = trial::Summary::new(values);
+      loop {
+        summary.step(io::echo);
+        dispatch(&mut scheduler);
+      }
+    }
   }
 }

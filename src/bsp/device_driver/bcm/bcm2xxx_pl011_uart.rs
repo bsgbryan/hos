@@ -76,7 +76,10 @@ impl Registers {
   fn receive(&self) -> Option<u8> {
     if self.0.read::<FR>() & RXFE != 0 { return None; }
     // UARTDR[11:8] are error flags, not payload.
-    Some(self.0.read::<DR>() as u8)
+    let word = self.0.read::<DR>();
+    #[cfg(feature = "uart_trial")]
+    crate::runtime::trial::COUNTERS.received(word);
+    Some(word as u8)
   }
 }
 
@@ -111,6 +114,11 @@ impl PL011Uart {
 
   pub(crate) fn try_tx(&self, byte: u8) -> bool {
     uart_tx::try_tx(&self.registers, byte)
+  }
+
+  #[cfg(feature = "uart_trial")]
+  pub(crate) fn drops(&self) -> usize {
+    Local.with_masked(|| self.rx.lock(|queue| queue.dropped()))
   }
 
   pub(crate) fn arm_tx(&self) -> bool {

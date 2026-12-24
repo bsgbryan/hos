@@ -170,6 +170,10 @@ A looped wire can echo a letter. Can it turn a carriage return into a newline? H
 
 The [test](tools/hardware.py) requires initial silence, verifies CR → LF with host translation disabled, checks replies after 10/50/250/1000 ms gaps, sizes around 16 and 32 through 256 bytes and every byte value. It then uses seed 3321, one outstanding request, 10 warmups and 200 samples per size. Times are host write-to-complete-reply (nearest rank); KiB/s counts original payload once, including round trips. A mismatch or one-second timeout fails the run. A further 250 ms diagnostic wait cannot turn a failure into a pass. Record failures, check for stray traffic and restore a quiet echo session before retrying. `make test_tools` uses virtual ports only. See [physical evidence and limitations](CONTINUITY.md#physical-pi-3b-boot).
 
+### A single measured exchange
+
+`make test_uart_trial BSP=rpi3` tests a separate image in QEMU. The guest echoes only 128 bytes, then appends a [U1 counter record](ARCHITECTURE.md#physical-diagnostics) and stops echoing. The test splits the request and checks that the summary waits for the very last byte. **Do not run `test_hardware` against this image.** The normal echo image has no U1 mode.
+
 ### Where did memory discovery stop?
 
 Run `make test_handoff BSP=rpi3` with `dtc`, `fdtput` and QEMU installed. A valid tree reports `accepted`. Give it a pool with a size but no placement and expect `unplaced-reservation` followed by an empty inventory, not a guess at free memory. Both cases still echo. See [how the boot report works](ARCHITECTURE.md#physical-diagnostics). These fixtures are not the Pi firmware’s actual handoff.

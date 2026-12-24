@@ -92,7 +92,7 @@ See the [UART design notes](https://github.com/bsgbryan/hos/wiki/Asynchronous-UA
 
 The Mac received 64 bytes of a 128-byte echo before its deadline. Did the Pi receive all 128? The [physical evidence](CONTINUITY.md#physical-pi-3b-boot) cannot answer that. Another puzzle comes first: how did a kernel with working stacks find zero allocatable frames?
 
-**Implemented in the `handoff` build:** a boot report followed by ordinary echo. The separately selected counter experiment below is proposed. Neither belongs in the default kernel. Use isolated build directories, distinct image names, manifest modes and banners, never an in-place firmware edit. Reject conflicting image features. No heap, disk writes, periodic tick, arbitrary address reads or new Legion dependency.
+**Two opt-in builds:** `handoff` gives a boot report followed by ordinary echo. `uart_trial` measures a single exchange. Neither belongs in the default kernel. Use isolated build directories, distinct image names, manifest modes and banners, never an in-place firmware edit. Reject conflicting image features. No heap, disk writes, periodic tick, arbitrary address reads or new Legion dependency.
 
 ### First checkpoint: where did memory discovery stop?
 
@@ -107,7 +107,7 @@ For example, an enabled pool with `size` but no `reg` must still reject, while a
 
 ### Second checkpoint: which side stopped moving?
 
-Every byte value is legal echo data. A magic query character would corrupt the measurement. Prefer a separate, explicitly identified lab session over inserting unsolicited log lines into the normal stream. Proposed experiment: one fixed 128-byte trial per boot, with baseline and final snapshots. Arm only after a distinct ready banner. The host sends one payload, expects exactly 128 transformed bytes (CR becomes LF), then reads a separate bounded summary. No in-band command parsing. Do not run `test_hardware` against this mode.
+Every byte value is legal echo data. A magic query character would corrupt the measurement. Prefer a separate, explicitly identified lab session over inserting unsolicited log lines into the normal stream. One fixed 128-byte trial per boot, with baseline and final snapshots. Core 0 clears stale RX and sets the baseline immediately before the banner. Send nothing until `HOS trial: U1 ready 128` ends in LF. Early or excess input can contaminate the trial. The host sends one payload, expects exactly 128 transformed bytes (CR becomes LF), then reads a separate bounded summary. No in-band command parsing. Do not run `test_hardware` against this mode.
 
 | Observation | Owner and interpretation |
 | --- | --- |
@@ -115,6 +115,8 @@ Every byte value is legal echo data. A magic query character would corrupt the m
 | Received bytes, framing/parity/break/overrun flags, queue drops | Count on the original PL011 data-register read before narrowing. Reuse the [queue](src/bsp/device_driver/uart_rx.rs) drop count. Overrun is evidence of loss, not an exact byte count. |
 | Empty waits and returns, console and I/O turns | Count only core 0 scheduler waits around [WFI](src/interrupt.rs), not worker waits. A return need not mean UART activity or time spent asleep. Reuse [task statistics](src/runtime/scheduler.rs). |
 | Accepted bytes, full observations, pending writes and subsequent progress | Reuse [I/O statistics](src/io.rs). Count recovery once on the first accepted byte after a stall episode. FIFO acceptance does not prove wire delivery. |
+
+The [U1 summary](src/runtime/trial.rs) follows the 128 echo bytes without a separator: ASCII `U1`, 18 fields each preceded by one space (eight lowercase hexadecimal digits, saturating at `ffffffff`), then LF. Exactly 165 bytes in three submissions (64, 64, 37). Fields in order: UART entries, RX flag, RX timeout flag, TX flag, DR reads, framing, parity, break, overrun, queue drops, scheduler waits, returns, console turns, I/O turns, FIFO bytes accepted, stalls, outstanding writes and recoveries. Flag counts can overlap. No further echo or trial until reboot. Wait and return counts include the preceding idle interval. Host deadline of one second starts at payload submission, not at board power-up.
 
 Use saturating counters and bounded core-0 snapshots with local interrupts masked, no nested queue locks. Never format or transmit from an interrupt. Freeze the final snapshot after the last echo byte reaches the FIFO, before summary submission. Send at most four 64-byte summary writes via [the existing dispatcher](src/io/service.rs), one per turn, retaining rejected work until space is signalled. No second writer. If input is lost or TX stops, the report may never arrive: the host fails after one second and records partial counts, not a fabricated diagnosis. A fresh boot resets the trial. A watchdog or independent observation channel is a separate experiment; a timer could wake the very stall we seek.
 

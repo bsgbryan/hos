@@ -54,6 +54,6 @@ impl<const N: usize> RxQueue<N> {
 
   pub fn clear(&mut self) { self.len = 0; }
 
-  #[cfg(test)]
+  #[cfg(any(test, feature = "uart_trial"))]
   pub fn dropped(&self) -> usize { self.dropped }
 }

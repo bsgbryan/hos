@@ -90,7 +90,14 @@ nm: kernel
 host := unit register_io descriptors status controls checkpoint
 boots := test_exceptions test_timers test_scheduler test_memory test_smp test_channels test_io test_block test_fs test_ecs test_sim
 .PHONY: test test_tools test_unit test_diagnostics test_boot $(boots) $(host)
-test: test_tools test_unit test_diagnostics test_boot test_handoff $(boots) test_entry test_graphics test_adventure test_explorer test_workshop test_desktop
+test: test_tools test_unit test_diagnostics test_boot test_handoff test_uart_trial $(boots) test_entry test_graphics test_adventure test_explorer test_workshop test_desktop
+
+.PHONY: test_uart_trial
+test_uart_trial: scenario := uart_trial
+test_uart_trial:
+	$(build) --target-dir $(out) --features uart_trial
+	$(image) $(out)/$(elf) $(out)/kernel8.img
+	$(boot) $(out)/kernel8.img uart_trial
 
 .PHONY: test_handoff
 test_handoff: scenario := handoff

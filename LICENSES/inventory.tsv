@@ -110,6 +110,7 @@ src/runtime/scheduler.rs	base	MIT OR Apache-2.0	-
 src/runtime/self_test.rs	integration	MIT OR Apache-2.0	-
 src/runtime/sim_test.rs	simulation	MIT OR Apache-2.0	-
 src/runtime/simulation.rs	simulation	MIT OR Apache-2.0	-
+src/runtime/trial.rs	integration	MIT OR Apache-2.0	-
 src/sim.rs	simulation	MIT OR Apache-2.0	-
 src/sim/clock.rs	simulation	MIT OR Apache-2.0	-
 src/sim/tests.rs	simulation	MIT OR Apache-2.0	-

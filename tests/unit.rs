@@ -56,6 +56,8 @@ mod io;
 mod irq;
 #[path = "../src/runtime/scheduler.rs"]
 mod scheduler;
+#[path = "../src/runtime/trial.rs"]
+mod trial;
 #[path = "../src/runtime/echo.rs"]
 mod echo;
 mod runtime;

@@ -43,8 +43,10 @@ board, mmio = {
     'raspi3b': (b'3', b'0x3f000000 - 0x4000ffff'),
     'raspi4b': (b'4', b'0xfe000000 - 0xff84ffff'),
 }[machine]
-if mode == 'normal' or mode.startswith('handoff'):
+if mode in ('normal', 'uart_trial') or mode.startswith('handoff'):
     raw = Path(image).read_bytes()
+    if (b'HOS trial: U1 ready' in raw) != (mode == 'uart_trial'):
+        raise RuntimeError('wrong UART trial selection')
     for marker in (b'Handoff result:', b'unplaced-reservation'):
         if (marker in raw) != mode.startswith('handoff'):
             raise RuntimeError(f'wrong diagnostic selection: {marker!r}')
@@ -112,7 +114,26 @@ with tempfile.TemporaryDirectory() as trace_dir, subprocess.Popen(
         expect(rb'Architectural timer resolution: [1-9][0-9]* ns')
         expect(b'1: BCM PL011 UART')
         expect(b'2: BCM GPIO')
-        if mode in ('normal', 'handoff', 'handoff_bad', 'handoff_pool'):
+        if mode == 'uart_trial':
+            expect(b'HOS trial: U1 ready 128\n')
+            for part in [b'\r', bytes(range(1, 64)), bytes(range(64, 127)), b'\xff']:
+                if pending or select.select([vm.stdout], [], [], 0.025)[0]:
+                    raise RuntimeError('unexpected early report')
+                vm.stdin.write(part)
+                vm.stdin.flush()
+                expect(b'^' + re.escape(part.replace(b'\r', b'\n')))
+            summary = expect(rb'^U1(?: [0-9a-f]{8}){18}\n')
+            values = [int(n, 16) for n in summary.group().split()[1:]]
+            irq, rx, timeout, tx, read, fe, pe, brk, oe, drops, waits, returns, console, io, accepted, stalls, queued, recovered = values
+            if (read != 128 or accepted != 128 or any((fe, pe, brk, oe, drops, queued)) or
+                    not (irq and rx + timeout and waits == returns and waits and console and io) or
+                    max(rx, timeout, tx) > irq or recovered > stalls):
+                raise RuntimeError(f'inconsistent U1 snapshot: {values}')
+            vm.stdin.write(b'!')
+            vm.stdin.flush()
+            if pending or select.select([vm.stdout], [], [], 0.05)[0]:
+                raise RuntimeError('unexpected output after one-shot trial')
+        elif mode in ('normal', 'handoff', 'handoff_bad', 'handoff_pool'):
             # Guest counter time, not a wall-clock performance benchmark.
             expect(rb'\[ +0\.[0-9]+\] HOS ready: UART echo\n')
             if vm.stdin is None or vm.stdout is None:

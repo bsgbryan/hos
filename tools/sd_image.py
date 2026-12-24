@@ -1,5 +1,5 @@
 # SPDX-License-Identifier: MIT OR Apache-2.0
-"""Build only HOS's Pi 3B+ echo disk. No disk device, mount or kernel inputs."""
+"""Build HOS Pi 3B+ lab disks. No disk device, mount or kernel inputs."""
 import argparse
 import hashlib
 import json
@@ -24,7 +24,14 @@ PINS = {
     'COPYING.linux': 'af8067302947c01fd9eee72befa54c7e3ef8a48fecde7fd71277f2290b2bf0f7',
 }
 CONFIG = b'arm_64bit=1\nkernel=kernel8.img\nenable_uart=1\ninit_uart_clock=48000000\ndtoverlay=disable-bt\n'
-IMAGE = 'hos-rpi3.img'
+MODES = {'sd_image': 'echo', 'sd_handoff': 'handoff', 'sd_uart_trial': 'uart_trial'}
+
+
+def destination(mode):
+    if mode not in MODES.values():
+        raise ValueError('unknown Pi 3B+ mode')
+    root = Path('target/sd/rpi3')
+    return directory(root if mode == 'echo' else root / mode)
 LIMIT = 4 * 1024 * 1024
 SECTOR, TOTAL, START, RESERVED, FAT = 512, 131072, 2048, 32, 1024
 DATA = START + RESERVED + 2 * FAT
@@ -147,12 +154,15 @@ def disk(files, kernel):
     return image
 
 
-def build_kernel(tmp):
+def build_kernel(tmp, mode='echo'):
+    if mode not in MODES.values():
+        raise ValueError('unknown Pi 3B+ mode')
+    features = 'bsp_rpi3' if mode == 'echo' else 'bsp_rpi3,' + mode
     # Separate Cargo artifacts prevent a stale Pi 4 or graphical kernel being picked up.
     target = 'aarch64-unknown-none-softfloat'
     flags = '-C target-cpu=cortex-a53 -D warnings -D missing_docs'
     subprocess.run(['cargo', 'build', '--offline', '--locked', '--release', '-p', 'hos', '--bin', 'kernel',
-                    '--target', target, '--target-dir', tmp, '--no-default-features', '--features', 'bsp_rpi3'],
+                    '--target', target, '--target-dir', tmp, '--no-default-features', '--features', features],
                    check=True, env={**os.environ, 'RUSTFLAGS': flags}, timeout=180)
     kernel = tmp / 'kernel8.img'
     subprocess.run(['rust-objcopy', '--strip-all', '-O', 'binary', tmp / target / 'release/kernel', kernel],
@@ -160,7 +170,13 @@ def build_kernel(tmp):
     return checked(kernel)
 
 
-def publish(out, files, kernel):
+def publish(out, files, kernel, mode='echo'):
+    if mode not in MODES.values():
+        raise ValueError('unknown Pi 3B+ mode')
+    for variant, marker in [('handoff', b'Handoff result:'), ('uart_trial', b'HOS trial: U1 ready')]:
+        if (marker in kernel) != (variant == mode):
+            raise ValueError('kernel does not match selected image mode')
+    filename = 'hos-rpi3.img' if mode == 'echo' else f'hos-rpi3-{mode}.img'
     image = disk(files, kernel)
     sha = digest(image)
     result = out / sha
@@ -170,7 +186,10 @@ def publish(out, files, kernel):
     manifest = dict(board='Pi 3B+', firmware=BASE, inputs=PINS, kernel=digest(kernel),
                     config=CONFIG.decode(), image=sha, notices={k: digest(v) for k, v in notices.items()},
                     scope='Local development only; mixed terms. See PROVENANCE.md before sharing.')
-    outputs = {IMAGE: image, IMAGE + '.sha256': f'{sha}  {IMAGE}\n'.encode(),
+    # Keep the original echo manifest byte-compatible with existing bundles.
+    if mode != 'echo':
+        manifest['mode'] = mode
+    outputs = {filename: image, filename + '.sha256': f'{sha}  {filename}\n'.encode(),
                'manifest.json': (json.dumps(manifest, sort_keys=True, indent=2) + '\n').encode()}
     outputs.update({'notices/' + k: v for k, v in notices.items()})
     with tempfile.TemporaryDirectory(dir=out) as tmp:
@@ -194,20 +213,22 @@ def publish(out, files, kernel):
                     raise ValueError(f'output mismatch: {name}')
         if not existing:
             stage.rename(result)
-    return result / IMAGE
+    return result / filename
 
 
 if __name__ == '__main__':
     parser = argparse.ArgumentParser(description=__doc__)
-    parser.add_argument('action', choices=['prepare_firmware', 'sd_image'])
-    prepare = parser.parse_args().action == 'prepare_firmware'
+    parser.add_argument('action', choices=['prepare_firmware', *MODES])
+    action = parser.parse_args().action
+    prepare = action == 'prepare_firmware'
     try:
         inputs = firmware(prepare)
         if prepare:
             print('Verified firmware:', REV)
         else:
-            output = directory(Path('target/sd/rpi3'))
+            selected = MODES[action]
+            output = destination(selected)
             with tempfile.TemporaryDirectory(dir=output) as work:
-                print(publish(output, inputs, build_kernel(Path(work))))
+                print(publish(output, inputs, build_kernel(Path(work), selected), selected))
     except (ValueError, OSError, subprocess.SubprocessError) as error:
         parser.exit(1, f'HOS SD: {error}\n')

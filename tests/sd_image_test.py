@@ -144,20 +144,30 @@ class Image(unittest.TestCase):
                 sd.publish(out, self.inputs, b'kernel')
             self.assertFalse(path.exists())
 
+    def test_mode_mismatch_before_disk_creation(self):
+        for mode, payload in [('handoff', b'echo'), ('uart_trial', b'Handoff result:'),
+                              ('echo', b'HOS trial: U1 ready'), ('echo', b'Handoff result:')]:
+            with self.assertRaisesRegex(ValueError, 'kernel does not match'):
+                sd.publish(None, self.inputs, payload, mode)
+        with self.assertRaisesRegex(ValueError, 'unknown Pi 3B'):
+            sd.destination('../other')
+
     def test_board_diagnostic(self):
-        for target in ('sd_image', 'prepare_firmware'):
+        for target in ('sd_image', 'prepare_firmware', 'sd_handoff', 'sd_uart_trial', 'test_sd_diagnostics'):
             result = subprocess.run(['make', target, 'BSP=rpi4'], capture_output=True, text=True, timeout=10)
             self.assertNotEqual(result.returncode, 0)
             self.assertIn('SD development image requires BSP=rpi3 (3B+ only)', result.stderr)
 
 
-def integration():
+def integration(mode='echo'):
     test = unittest.TestCase()
     inputs = sd.firmware(False)
     with tempfile.TemporaryDirectory() as tmp:
         folder = Path(tmp)
-        kernel = sd.build_kernel(folder)
-        path = sd.publish(sd.directory(Path('target/sd/rpi3')), inputs, kernel)
+        kernel = sd.build_kernel(folder, mode)
+        path = sd.publish(sd.destination(mode), inputs, kernel, mode)
+        expected = 'hos-rpi3.img' if mode == 'echo' else f'hos-rpi3-{mode}.img'
+        test.assertEqual(path.name, expected)
         image = path.read_bytes()
         files = extract(test, image)
         test.assertEqual(files['kernel8.img'], kernel)
@@ -167,17 +177,24 @@ def integration():
             else:
                 test.assertEqual((path.parent / 'notices' / name).read_bytes(), data)
         sha = hashlib.sha256(image).hexdigest()
-        test.assertEqual(json.loads((path.parent / 'manifest.json').read_text())['image'], sha)
-        test.assertEqual((path.parent / 'hos-rpi3.img.sha256').read_text(), f'{sha}  hos-rpi3.img\n')
+        manifest = json.loads((path.parent / 'manifest.json').read_text())
+        test.assertEqual(manifest['image'], sha)
+        test.assertEqual(manifest.get('mode', 'echo'), mode)
+        test.assertEqual(manifest['kernel'], hashlib.sha256(files['kernel8.img']).hexdigest())
+        test.assertEqual((path.parent / (expected + '.sha256')).read_text(), f'{sha}  {expected}\n')
         extracted = folder / 'extracted.img'
         extracted.write_bytes(files['kernel8.img'])
         subprocess.run([sys.executable, '-B', 'tests/boot.py', os.environ.get('QEMU_BINARY', 'qemu-system-aarch64'),
-                        'raspi3b', extracted, 'normal'], check=True, timeout=30)
-        print('Verified contents and emulated extracted echo kernel:', path)
+                        'raspi3b', extracted, {'echo': 'normal', 'handoff': 'handoff_tags',
+                                              'uart_trial': 'uart_trial'}[mode]], check=True, timeout=30)
+        print('Verified contents and emulated extracted kernel:', path)
 
 
 if __name__ == '__main__':
-    if sys.argv[1:] == ['--integration']:
+    if sys.argv[1:] == ['--diagnostics']:
+        integration('handoff')
+        integration('uart_trial')
+    elif sys.argv[1:] == ['--integration']:
         integration()
     else:
         unittest.main()

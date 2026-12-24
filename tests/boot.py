@@ -89,6 +89,9 @@ with tempfile.TemporaryDirectory() as trace_dir, subprocess.Popen(
             expect(b'Observed RAM base=0x0 bytes=0x3c000000')
             expect(b'Observed reserved base=0x40ffff bytes=0x2')
             expect(rb'Handoff result: accepted cursor=[0-9]+ omitted=0')
+        if mode == 'handoff_tags':
+            expect(b'Handoff: x0=0x100 kind=ATAG declared=0 bytes')
+            expect(rb'Handoff result: accepted cursor=[1-9][0-9]* omitted=0')
         if mode == 'handoff_bad':
             expect(b'Handoff: x0=0x100 kind=ATAG declared=0 bytes')
             expect(rb'Handoff result: legacy-tag cursor=[1-9][0-9]* omitted=0')
@@ -133,7 +136,7 @@ with tempfile.TemporaryDirectory() as trace_dir, subprocess.Popen(
             vm.stdin.flush()
             if pending or select.select([vm.stdout], [], [], 0.05)[0]:
                 raise RuntimeError('unexpected output after one-shot trial')
-        elif mode in ('normal', 'handoff', 'handoff_bad', 'handoff_pool'):
+        elif mode in ('normal', 'handoff', 'handoff_bad', 'handoff_pool', 'handoff_tags'):
             # Guest counter time, not a wall-clock performance benchmark.
             expect(rb'\[ +0\.[0-9]+\] HOS ready: UART echo\n')
             if vm.stdin is None or vm.stdout is None:

@@ -144,6 +144,7 @@ tests/sim_boot.py	simulation	MIT OR Apache-2.0	-
 tests/status.rs	base	MIT OR Apache-2.0	-
 tests/time/mod.rs	base	MIT OR Apache-2.0	-
 tests/unit.rs	integration	MIT OR Apache-2.0	-
+tools/hardware.py	integration	MIT OR Apache-2.0	-
 tools/kenney.py	graphics	MIT OR Apache-2.0	e3e1a619e1562154df486c8f54ae1eea4a7ce979da3ccc2edeb5dc712efc7c24
 tools/library_disk.py	explorer	MIT OR Apache-2.0	-
 tools/quest_disk.py	adventure	MIT OR Apache-2.0	-

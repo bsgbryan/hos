@@ -8,7 +8,7 @@ Head over to the [Wiki](https://github.com/bsgbryan/hos/wiki) for info and/or if
 
 # Status
 
-HOS runs a cooperative, tickless scheduler on core 0 and three independently sleeping workers on cores 1–3. The Pi 3 and 4 images have been tested in QEMU. One [physical Pi 3B+ boot](CONTINUITY.md#physical-pi-3b-boot) reached UART readiness but reported no allocatable RAM; physical echo and Pi 4 boot remain unverified. `make qemu` starts native QEMU (Pi 3 by default; add `BSP=rpi4` for Pi 4).
+HOS runs a cooperative, tickless scheduler on core 0 and three independently sleeping workers on cores 1–3. The Pi 3 and 4 images have been tested in QEMU. [Physical Pi 3B+ tests](CONTINUITY.md#physical-pi-3b-boot) demonstrated two-way echo but also an intermittent serial timeout and no discovered RAM. Pi 4 hardware remains unverified. `make qemu` starts native QEMU (Pi 3 by default; add `BSP=rpi4` for Pi 4).
 
 [Block storage](src/block.rs) supports asynchronous RAM and SD sector transfers. `make test_block` exercises a disposable QEMU image and missing media. Normal boot leaves the slot untouched. The SD driver targets QEMU’s primary SDHCI routing, not physical pin, power or clock setup. Hot swapping is not supported.
 
@@ -163,6 +163,12 @@ The [world](apps/adventure/src/adventure.rs) derives terrain, decoration, object
 
 - [Asynchronous UART writes](https://github.com/bsgbryan/hos/wiki/Asynchronous-UART-writes)
 - [UART interrupts and idle](https://github.com/bsgbryan/hos/wiki/UART-interrupts-and-idle)
+
+### Physical echo on macOS
+
+A looped wire can echo a letter. Can it turn a carriage return into a newline? HOS does. **Only run `make test_hardware BSP=rpi3` on a powered Pi 3B+ already running the default echo image.** This opt-in test sends arbitrary binary data, not safe for other consoles or loaders. Confirm the CP2102 port (default `/dev/cu.usbserial-0001`, override `DEV_SERIAL`), close any terminal and use Python 3.11+. USB identity identifies the adapter, not the connected board. With both ends unpowered, connect 3.3 V UART ground to physical pin 6, adapter RX to 8 and TX to 10. Leave USB power disconnected from the header. Use independent Pi power.
+
+The [test](tools/hardware.py) requires initial silence, verifies CR → LF with host translation disabled, checks replies after 10/50/250/1000 ms gaps, sizes around 16 and 32 through 256 bytes and every byte value. It then uses seed 3321, one outstanding request, 10 warmups and 200 samples per size. Times are host write-to-complete-reply (nearest rank); KiB/s counts original payload once, including round trips. A mismatch or one-second timeout fails the run. A further 250 ms diagnostic wait cannot turn a failure into a pass. Record failures, check for stray traffic and restore a quiet echo session before retrying. `make test_tools` uses virtual ports only. See [physical evidence and limitations](CONTINUITY.md#physical-pi-3b-boot).
 
 ## Pi 3B+ development SD image
 

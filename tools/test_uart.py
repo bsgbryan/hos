@@ -15,6 +15,8 @@ from pathlib import Path
 from unittest.mock import patch
 
 import uart
+import hardware
+from concurrent.futures import ThreadPoolExecutor
 
 
 def read_exact(fd, size, timeout=3):
@@ -153,6 +155,71 @@ class Tools(unittest.TestCase):
                 patch('uart.console') as console, patch('time.sleep'), patch('sys.stderr'):
             uart.run('/dev/null', None)
             console.assert_called_once_with(7, 0, 1)
+
+    def test_hardware_exchange(self):
+        master, slave = self.pair()
+        uart.configure(slave)
+        os.set_blocking(slave, False)
+        with ThreadPoolExecutor(1) as pool:
+            for payload, response, error in [(b'A\r', b'A\n', False), (b'A\r', b'A\r', True),
+                                               (b'ab', b'ba', True), (b'ab', b'abb', True)]:
+                result = pool.submit(hardware.exchange, slave, payload)
+                self.assertEqual(read_exact(master, len(payload)), payload)
+                os.write(master, response)
+                if error:
+                    with self.assertRaisesRegex(hardware.Failure, 'echo mismatch'):
+                        result.result(timeout=2)
+                else:
+                    self.assertLess(result.result(timeout=2), 1)
+        with self.assertRaisesRegex(hardware.Failure, 'timeout: sent 1, received 0 of 1'):
+            hardware.exchange(slave, b'x', 0.05)
+        self.assertEqual(read_exact(master, 1), b'x')
+        os.write(master, b'!')
+        with self.assertRaisesRegex(hardware.Failure, 'unexpected input'):
+            hardware.quiet(slave, 1)
+        self.assertEqual(read_exact(slave, 1), b'!')
+        hardware.quiet(slave, 0.01)
+
+    def test_late_echo_still_fails(self):
+        master, slave = self.pair()
+        uart.configure(slave)
+        os.set_blocking(slave, False)
+        with ThreadPoolExecutor(1) as pool:
+            result = pool.submit(hardware.exchange, slave, b'abc', 0.1)
+            self.assertEqual(read_exact(master, 3), b'abc')
+            os.write(master, b'a')
+            time.sleep(0.15)
+            os.write(master, b'bc')
+            with self.assertRaisesRegex(hardware.Failure, 'received 1 of 3; late bytes=2, readable=True, matches remainder=True'):
+                result.result(timeout=1)
+        hardware.quiet(slave, 0.01)
+
+    def test_hardware_workload(self):
+        master, slave = self.pair()
+        uart.configure(slave)
+        os.set_blocking(slave, False)
+        total = 5 + 4 + 15+16+17 + 31+32+33 + 127+128+129 + 255+256 + 256 + 210*(1+16+32+128+256) + 4
+
+        def echo():
+            left = total
+            while left:
+                if not select.select([master], [], [], 3)[0]:
+                    raise AssertionError('missing request')
+                data = os.read(master, min(13, left))
+                self.assertEqual(os.write(master, bytes(10 if b == 13 else b for b in data)), len(data))
+                left -= len(data)
+
+        with ThreadPoolExecutor(1) as pool, patch('builtins.print'):
+            task = pool.submit(echo)
+            hardware.exercise(slave)
+            task.result(timeout=4)
+
+    def test_hardware_guards(self):
+        with self.assertRaisesRegex(hardware.Failure, 'expected macOS'):
+            hardware.check_adapter('/dev/null')
+        result = subprocess.run(['make', 'test_hardware', 'BSP=rpi4'], capture_output=True, text=True, timeout=5)
+        self.assertNotEqual(result.returncode, 0)
+        self.assertIn('Physical echo requires BSP=rpi3', result.stderr)
 
     def test_native_targets(self):
         for bsp, cpu, machine in [('rpi3', 'a53', 'raspi3b'), ('rpi4', 'a72', 'raspi4b')]:

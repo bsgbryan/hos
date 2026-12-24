@@ -104,6 +104,13 @@ prepare_firmware sd_image test_sd_boot:
 test_sd_image:
 	python3 -B tests/sd_image_test.py -v
 
+# Never include a live serial writer in the unattended test graph.
+.PHONY: test_hardware
+test_hardware: export HOS_SERIAL := $(DEV_SERIAL)
+test_hardware:
+	@test "$(BSP)" = rpi3 || { echo 'Physical echo requires BSP=rpi3' >&2; exit 1; }
+	python3 -B tools/hardware.py
+
 test_tools: test_sd_image
 	python3 -B tools/test_uart.py -v
 	python3 -B tests/kenney_test.py -v

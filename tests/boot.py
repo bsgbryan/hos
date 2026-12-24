@@ -47,7 +47,7 @@ if mode in ('normal', 'uart_trial') or mode.startswith('handoff'):
     raw = Path(image).read_bytes()
     if (b'HOS trial: U1 ready' in raw) != (mode == 'uart_trial'):
         raise RuntimeError('wrong UART trial selection')
-    for marker in (b'Handoff result:', b'unplaced-reservation'):
+    for marker in (b'Handoff result:', b'unplaced-reservation', b'Survey: '):
         if (marker in raw) != mode.startswith('handoff'):
             raise RuntimeError(f'wrong diagnostic selection: {marker!r}')
     if mode.startswith('handoff') and len(raw) > 136840 + 65536:
@@ -97,7 +97,12 @@ with tempfile.TemporaryDirectory() as trace_dir, subprocess.Popen(
             expect(rb'Handoff result: legacy-tag cursor=[1-9][0-9]* omitted=0')
         if mode == 'handoff_pool':
             expect(rb'Handoff: x0=0x[0-9a-f]+ kind=FDT declared=[1-9][0-9]* bytes')
+            expect(b'Observed reserved base=0x40ffff bytes=0x2')
             expect(b'Unplaced request bytes=0x4000000')
+            expect(b'Pool: linux,cma=true shared-dma-pool=true no-map=false reusable=true linux,cma-default=true malformed=false')
+            expect(b'Placement: alignment=None windows=0 first=None')
+            expect(rb'Bindings: handle=Some\(7\) phandle-fields=1 memory-region-matches=1 bad-cells=false')
+            expect(rb'Survey: complete cursor=[1-9][0-9]* unplaced=1')
             expect(rb'Handoff result: unplaced-reservation cursor=[1-9][0-9]* omitted=0')
         source = {'memory': b'FDT', 'handoff': b'FDT', 'fallback': b'none', 'handoff_bad': b'none',
                   'handoff_pool': b'none'}.get(mode, b'ATAG')

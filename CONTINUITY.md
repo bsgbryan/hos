@@ -40,6 +40,12 @@ Memory: none | 0 free, 0 reserved (64 KiB frames) | guard verified
 
 The first rejection is an enabled reservation without a fixed range. Its 64 MiB size matches the packaged CMA request, but the report does not identify the live node. Cursor 2504 is the parser boundary, not a physical address. Zero omissions means the trace did not fill **before rejection**, not that later RAM or reservations were inspected. Next: identify the request and inspect remaining banks without publishing a partial map. No allocation policy change.
 
+### Diagnostic replay · after `cabc69b`, 2026-12-24
+
+The [handoff replay](ARCHITECTURE.md#looking-beyond-an-unplaced-request) now follows an unplaced request without offering later ranges to the allocator. On the Mac the pinned **unmodified file**, not live firmware, produced `unplaced-reservation` at 1700 (exact `linux,cma`, single `shared-dma-pool`, handle 64), then `range` at 25108 on zero-length RAM. Zero matching cells **so far** is inconclusive. Host trace size 392 bytes. Pi 3 handoff release with rustc nightly `c656540d6`: `.text` 98,432, `.bss` 665,216, raw 136,840 bytes; not a stack measurement.
+
+`make test` passed sequentially for `BSP=rpi3` and `BSP=rpi4` under QEMU 10.0.0, including malformed input, bounded stress, synthetic pool, empty inventory and echo. `make test_sd_diagnostics BSP=rpi3` checked both disks and booted extracted kernels, not VideoCore firmware. New local `hos-rpi3-handoff.img` SHA-256 `6f0ca43a13430815d98a84cc87bee0a7324a64de09d6311568be2eb3b5d290b0`. Next: receive-only Pi 3B+ cold boot, capture observed ranges, pool, placement, bindings, survey and original result. No live replay yet. Review policy separately.
+
 ## Before moving the checkpoint
 
 Follow [project rules](AGENTS.md) and [licensing review](LICENSING.md). For behavior, use the five required test categories and both board suites sequentially with exactly one board feature. For documentation, check links, inventory and `make test_licensing`. Verify the separate wiki and actual upstream tips before an authorized publication; a tracking branch can be stale.

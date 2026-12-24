@@ -27,7 +27,16 @@ pub(crate) fn report(address: usize, trace: Trace) {
   for &(base, len, reserved) in r.ranges.iter().take(r.count) {
     crate::info!("Observed {} base={:#x} bytes={:#x}", if reserved { "reserved" } else { "RAM" }, base, len);
   }
-  if let Some(size) = r.request { crate::info!("Unplaced request bytes={:#x}", size); }
+  if !r.survey.is_empty() {
+    let p = r.pool;
+    if let Some(size) = p.request { crate::info!("Unplaced request bytes={:#x}", size); }
+    crate::info!("Pool: linux,cma={} shared-dma-pool={} no-map={} reusable={} linux,cma-default={} malformed={}",
+      p.linux_cma, p.shared, p.no_map, p.reusable, p.default_cma, p.malformed);
+    crate::info!("Placement: alignment={:x?} windows={} first={:x?}", p.alignment, p.windows, p.first);
+    crate::info!("Bindings: handle={:?} phandle-fields={} memory-region-matches={} bad-cells={}",
+      p.handle, r.owners, r.references, r.bad_refs);
+    crate::info!("Survey: {} cursor={} unplaced={}", r.survey, r.stopped, r.unplaced);
+  }
   crate::info!("Handoff result: {} cursor={} omitted={}", r.reason, r.offset, r.count.saturating_sub(r.ranges.len()));
 }
 pub use physical::{FRAME_SIZE, FrameStats};

@@ -63,10 +63,75 @@ pub(crate) struct Record {
   pub offset: usize,
   pub ranges: [(usize, usize, bool); 8],
   pub count: usize,
-  pub request: Option<usize>,
+  pub pool: Pool,
+  pub survey: &'static str,
+  pub stopped: usize,
+  pub unplaced: usize,
+  pub references: usize,
+  pub owners: usize,
+  pub bad_refs: bool,
 }
 
 const _: () = assert!(core::mem::size_of::<Trace>() <= 512);
+
+#[cfg(any(test, feature = "handoff"))]
+#[derive(Default)]
+pub(crate) struct Pool {
+  pub linux_cma: bool,
+  pub shared: bool,
+  pub request: Option<usize>,
+  pub alignment: Option<usize>,
+  pub first: Option<(usize, usize)>,
+  pub windows: usize,
+  pub handle: Option<usize>,
+  pub no_map: bool,
+  pub reusable: bool,
+  pub default_cma: bool,
+  pub malformed: bool,
+  seen: u16,
+}
+
+#[cfg(any(test, feature = "handoff"))]
+impl Pool {
+  fn inspect(&mut self, tree: &Tree, key: &[u8], value: &[u8]) {
+    let scalar = || number(value).filter(|&n| value.len() == tree.size && n != 0);
+    let bit = match key {
+      b"compatible" => { self.shared = value == b"shared-dma-pool\0"; 0 }
+      b"size" => { self.request = scalar(); 1 }
+      b"alignment" => { self.alignment = scalar(); self.malformed |= self.alignment.is_none(); 2 }
+      b"alloc-ranges" => {
+        let stride = tree.address + tree.size;
+        self.windows = value.len() / stride;
+        self.malformed |= value.is_empty() || value.len() % stride != 0;
+        for (i, tuple) in value.chunks_exact(stride).enumerate() {
+          let (a, n) = tuple.split_at(tree.address);
+          if let (Some(a), Some(n)) = (number(a), number(n)) {
+            self.malformed |= n == 0 || a.checked_add(n).is_none();
+            if i == 0 { self.first = Some((a, n)); }
+          }
+        }
+        3
+      }
+      b"phandle" | b"linux,phandle" => {
+        let handle = phandle(value);
+        self.malformed |= handle.is_none() || (self.handle.is_some() && self.handle != handle);
+        self.handle = handle;
+        if key == b"phandle" { 4 } else { 5 }
+      }
+      b"no-map" => { self.no_map = true; 6 }
+      b"reusable" => { self.reusable = true; 7 }
+      b"linux,cma-default" => { self.default_cma = true; 8 }
+      _ => return,
+    };
+    self.malformed |= self.seen & (1 << bit) != 0 || (bit >= 6 && !value.is_empty());
+    self.seen |= 1 << bit;
+  }
+}
+
+#[cfg(any(test, feature = "handoff"))]
+fn phandle(value: &[u8]) -> Option<usize> {
+  number(value).filter(|&v| value.len() == 4 && v > 0 && v < u32::MAX as usize)
+}
 
 impl Trace {
   // Set the rejection site before each fallible operation. Early returns preserve it.
@@ -121,7 +186,7 @@ struct Properties<'a> {
   reg: Option<&'a [u8]>,
   device: Option<&'a [u8]>,
   #[cfg(any(test, feature = "handoff"))]
-  request: Option<usize>,
+  pool: Pool,
   status: Option<&'a [u8]>,
   initrd_start: Option<&'a [u8]>,
   initrd_end: Option<&'a [u8]>,
@@ -134,8 +199,7 @@ impl<'a> Properties<'a> {
       (Root | Reservations, b"#address-cells") => &mut self.address,
       (Root | Reservations, b"#size-cells") => &mut self.size,
       (Reservations, b"ranges") => &mut self.ranges,
-      #[cfg(any(test, feature = "handoff"))]
-      (Carveout, b"size") => { self.request = number(value); return Some(()); }
+
       (Memory | Carveout, b"reg") => &mut self.reg,
       (Memory | Other, b"device_type") => &mut self.device,
       (Memory | Carveout | Reservations, b"status") => &mut self.status,
@@ -211,7 +275,7 @@ impl Tree {
     }
   }
 
-  fn finish_properties(
+  fn finish_properties<const SURVEY: bool>(
     &mut self,
     kind: Kind,
     p: Properties<'_>,
@@ -246,7 +310,15 @@ impl Tree {
         if reserved && p.reg.is_none() {
           trace.check("unplaced-reservation");
           #[cfg(any(test, feature = "handoff"))]
-          { trace.record.request = p.request; }
+          {
+            if SURVEY {
+              trace.record.unplaced += 1;
+              return Some(());
+            }
+            trace.record.pool = p.pool;
+            let pool = &mut trace.record.pool;
+            pool.malformed |= pool.request.is_none() || (pool.no_map && pool.reusable);
+          }
           return None;
         }
         let reg = p.reg?;
@@ -284,6 +356,28 @@ fn parse(blob: &[u8], region: impl FnMut(usize, usize, bool) -> Option<()>) -> O
 }
 
 pub(crate) fn observe(
+  blob: &[u8],
+  trace: &mut Trace,
+  region: impl FnMut(usize, usize, bool) -> Option<()>,
+) -> Option<()> {
+  let result = walk::<false>(blob, trace, region);
+  #[cfg(any(test, feature = "handoff"))]
+  if result.is_none() && trace.record.reason == "unplaced-reservation" {
+    // Replay from the start: consumers may precede the pool. Never pass the
+    // inventory callback into this walk or return its result to the caller.
+    let first = trace.record.offset;
+    trace.record.count = 0;
+    let complete = walk::<true>(blob, trace, |_, _, _| Some(())).is_some();
+    let r = &mut trace.record;
+    r.survey = if complete { "complete" } else { r.reason };
+    r.stopped = r.offset;
+    r.reason = "unplaced-reservation";
+    r.offset = first;
+  }
+  result
+}
+
+fn walk<const SURVEY: bool>(
   blob: &[u8],
   trace: &mut Trace,
   mut region: impl FnMut(usize, usize, bool) -> Option<()>,
@@ -336,7 +430,7 @@ pub(crate) fn observe(
       && let Some((kind, properties)) = pending.take()
     {
       trace.check("node-properties");
-      tree.finish_properties(kind, properties, trace, &mut region)?;
+      tree.finish_properties::<SURVEY>(kind, properties, trace, &mut region)?;
       trace.check("token");
     }
     match token {
@@ -349,6 +443,10 @@ pub(crate) fn observe(
         let node = name(&mut tokens)?;
         padding(&mut tokens, node.len() + 1)?;
         pending = Some((tree.begin(depth, node)?, Properties::default()));
+        #[cfg(any(test, feature = "handoff"))]
+        if let Some((Kind::Carveout, p)) = &mut pending {
+          p.pool.linux_cma = node == b"linux,cma";
+        }
       }
       PROP => {
         trace.check("property");
@@ -359,7 +457,24 @@ pub(crate) fn observe(
         if key.is_empty() {
           return None;
         }
-        properties.add(*kind, key, take(&mut tokens, len)?)?;
+        let value = take(&mut tokens, len)?;
+        #[cfg(any(test, feature = "handoff"))]
+        if SURVEY {
+          let r = &mut trace.record;
+          if key == b"memory-region" {
+            r.bad_refs |= len == 0 || len % 4 != 0;
+            for cell in value.chunks_exact(4) {
+              let id = phandle(cell);
+              r.bad_refs |= id.is_none();
+              if id.is_some() && id == r.pool.handle { r.references += 1; }
+            }
+          } else if key == b"phandle" && r.pool.handle.is_some() && phandle(value) == r.pool.handle {
+            r.owners += 1;
+          }
+        } else if *kind == Kind::Carveout {
+          properties.pool.inspect(&tree, key, value);
+        }
+        properties.add(*kind, key, value)?;
         padding(&mut tokens, len)?;
       }
       END_NODE => {
@@ -504,9 +619,102 @@ mod tests {
       let frames = inventory(&d.finish(), 0x200000, 0x100000, 1 << 32, &mut trace);
       assert_eq!(frames.is_some(), disabled);
       assert_eq!(trace.record.ranges[0], (0, 0x4000, false));
-      assert_eq!(trace.record.request, (!disabled).then_some(0x4000000));
+      assert_eq!(trace.record.pool.request, (!disabled).then_some(0x4000000));
       assert_eq!(trace.record.reason, if disabled { "accepted" } else { "unplaced-reservation" });
     }
+  }
+
+  fn before_ram() -> Dtb {
+    let mut d = Dtb::default();
+    d.begin("");
+    d.widths(1, 1);
+    d.begin("early");
+    d.cells("memory-region", &[8, 7]);
+    d.end();
+    d.reservations();
+    d.begin("linux,cma");
+    d.prop("compatible", b"shared-dma-pool\0");
+    d.cells("phandle", &[7]);
+    d.cells("size", &[0x4000000]);
+    d.cells("alignment", &[4096]);
+    d.cells("alloc-ranges", &[0, 0x8000000, 0x10000000, 4096]);
+    d.prop("reusable", &[]);
+    d.prop("linux,cma-default", &[]);
+    d.end();
+    d.begin("another");
+    d.cells("size", &[4096]);
+    d.end();
+    d.begin("fixed");
+    d.cells("reg", &[4096, 8192]);
+    d.end();
+    d.end();
+    d
+  }
+
+  #[test]
+  fn survey_cannot_publish_later_banks_or_hide_a_late_failure() {
+    for (size, stop) in [(0, "range"), (0x20000000, "complete")] {
+      let mut d = before_ram();
+      d.begin("memory");
+      d.cells("reg", &[0, size]);
+      d.end();
+      d.begin("late");
+      d.cells("memory-region", &[7]);
+      d.end();
+      let mut trace = Trace::default();
+      assert_eq!(observe(&d.finish(), &mut trace, |_, _, _| panic!("inventory callback")), None);
+      let r = trace.record;
+      assert_eq!((r.reason, r.survey), ("unplaced-reservation", stop));
+      assert!(r.stopped > r.offset);
+      assert_eq!(r.unplaced, 2);
+      assert_eq!(r.references, if size == 0 { 1 } else { 2 });
+      assert_eq!(&r.ranges[..r.count], &[(4096, 8192, true), (0, size as usize, false)]);
+      let p = r.pool;
+      assert!(p.linux_cma && p.shared && p.reusable && p.default_cma && !p.malformed);
+      assert_eq!((p.alignment, p.windows, p.first), (Some(4096), 2, Some((0, 0x8000000))));
+    }
+  }
+
+  #[test]
+  fn malformed_pool_metadata_and_truncated_structure_are_not_a_clean_survey() {
+    let mut d = Dtb::ram();
+    d.reservations();
+    d.begin("linux,cma@0");
+    d.prop("compatible", b"shared-dma-pool\0other\0");
+    d.cells("size", &[0, 1]);
+    d.cells("alloc-ranges", &[0]);
+    d.prop("no-map", &[1]);
+    d.prop("memory-region", &[1]);
+    d.end();
+    d.end();
+    d.token(BEGIN_NODE);
+    let mut trace = Trace::default();
+    assert!(observe(&d.blob(), &mut trace, |_, _, _| Some(())).is_none());
+    let r = trace.record;
+    assert_eq!((r.reason, r.survey), ("unplaced-reservation", "token"));
+    assert!(r.bad_refs && r.pool.malformed && r.pool.request.is_none());
+    assert!(!r.pool.linux_cma && !r.pool.shared);
+  }
+
+  #[test]
+  fn survey_stays_bounded_after_range_exhaustion() {
+    let mut d = before_ram();
+    d.begin("memory");
+    d.cells("reg", &[0, 4096].repeat(4096));
+    d.end();
+    d.begin("late");
+    d.cells("memory-region", &vec![7; 4096]);
+    d.end();
+    let blob = d.finish();
+    let start = std::time::Instant::now();
+    for _ in 0..32 {
+      let mut trace = Trace::default();
+      assert!(observe(&blob, &mut trace, |_, _, _| panic!()).is_none());
+      let r = trace.record;
+      assert_eq!((r.count, r.references, r.survey), (4097, 4097, "complete"));
+    }
+    assert!(start.elapsed() < std::time::Duration::from_secs(2));
+    assert!(collect(&Dtb::ram().finish()).is_some());
   }
 
   #[test]

@@ -176,7 +176,7 @@ The [test](tools/hardware.py) requires initial silence, verifies CR → LF with 
 
 ### Where did memory discovery stop?
 
-Run `make test_handoff BSP=rpi3` with `dtc`, `fdtput` and QEMU installed. A valid tree reports `accepted`. Give it a pool with a size but no placement and expect `unplaced-reservation` followed by an empty inventory, not a guess at free memory. Both cases still echo. See [how the boot report works](ARCHITECTURE.md#physical-diagnostics). These fixtures are not the Pi firmware’s actual handoff.
+Run `make test_handoff BSP=rpi3` with `dtc`, `fdtput` and QEMU installed. A valid tree reports `accepted`. Give it a pool with a size but no placement and expect `unplaced-reservation` followed by an empty inventory, not a guess at free memory. Both cases still echo. Can we see a bank after that pool? `Survey: complete` means a diagnostic replay reached the end with RAM, **not** that the bank is safe to use. A different survey result names the later stopping check. Keep both cursors and the `Memory:` line. See [how the boot report works](ARCHITECTURE.md#physical-diagnostics). These fixtures are not the Pi firmware’s actual handoff.
 
 ## Pi 3B+ development SD image
 

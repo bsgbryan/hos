@@ -107,7 +107,12 @@ test_handoff:
 	dtc -I dts -O dtb -o $(out)/memory.dtb tests/memory.dts
 	$(boot) $(out)/kernel8.img handoff
 	$(boot) $(out)/kernel8.img handoff_bad
-	fdtput -t x -p $(out)/memory.dtb /reserved-memory/pool size 0 4000000
+	fdtput -t x -p $(out)/memory.dtb /reserved-memory/linux,cma size 0 4000000
+	fdtput -t s $(out)/memory.dtb /reserved-memory/linux,cma compatible shared-dma-pool
+	fdtput $(out)/memory.dtb /reserved-memory/linux,cma reusable
+	fdtput $(out)/memory.dtb /reserved-memory/linux,cma linux,cma-default
+	fdtput -t x $(out)/memory.dtb /reserved-memory/linux,cma phandle 7
+	fdtput -t x -p $(out)/memory.dtb /consumer memory-region 7
 	$(boot) $(out)/kernel8.img handoff_pool
 
 .PHONY: test_entry

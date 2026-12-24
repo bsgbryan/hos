@@ -83,7 +83,7 @@ At local `3d0fe0f`, `git ls-remote --heads --tags https://github.com/bsgbryan/ho
 
 Bryan Maynard confirmed HOS is his personal project. He directed the work and reported that he did not author the implementation, written game content or artwork. ChatGPT generated the application code, drawings in code and demo story in `tools/library_disk.py`; Kenney's supplied art remains CC0. Bryan reported no additional contributors or agreements beyond the project record. His approval names Bryan personally as intended licensor **only where he holds the necessary rights**. MayB Games is a potential commercial user, not an owner or licensor of HOS; no assignment or special grant is made. Public license rights are unaffected.
 
-Bryan approved preserving existing declarations where rights are unresolved and the prospective noncommercial model for eligible, separately cleared material. Neither nondistribution nor AI assistance establishes protectability, ownership or authority to impose restrictions. Retain the existing dual declarations, including for the story generator; no PolyForm designation. Seek appropriate rights review before distributing the applications or offering separate terms. External wiki and release updates remain pending.
+Historical decision (prospective model superseded by [the permissive policy](#permissive-hos-policy)): Bryan approved preserving existing declarations where rights are unresolved and the prospective noncommercial model for eligible, separately cleared material. Neither nondistribution nor AI assistance establishes protectability, ownership or authority to impose restrictions. Retain the existing dual declarations, including for the story generator; no PolyForm designation. Seek appropriate rights review before distributing the applications or offering separate terms. External wiki and release updates remain pending.
 
 ChatGPT migrated the existing `adventure` (`7922cb8`) and `explorer` (`54141e4`) images at Bryan's request. `apps/adventure/Cargo.toml` and `apps/explorer/Cargo.toml` are build metadata for those same components. `src/{adventure,scene}.rs` moved unchanged to `apps/adventure/src/` and `src/{explorer,library,reader}.rs` to `apps/explorer/src/` with the same basenames, headers and credits. `src/main.rs` and `tests/unit.rs` reference those paths; `THIRD_PARTY.md` updates links only. Both images reuse the kernel, runtime and rasterizer, not independently licensed copies. Package boundaries are for building, not proof of legal separability.
 
@@ -132,6 +132,12 @@ Bryan Maynard set the long-term goal of a native host for persistent worlds acro
 ## Resuming kernel work
 
 Bryan Maynard requested a small, verifiable handoff across sessions. ChatGPT extended the existing HOS integration documentation at `6bbb018`: `AGENTS.md` points to `CONTINUITY.md`, `LICENSES/inventory.tsv` registers that guide and `PROVENANCE.md` records the review. Original guidance from the HOS status, architecture and Phase 23 dependency decision. Existing documentation terms in `LICENSING.md` and upstream notices remain unchanged. No outside material, personal records, executable behavior, pin change, new component or release permission.
+
+## Permissive HOS policy
+
+2026-12-24: Bryan Maynard retired the prospective noncommercial / separate commercial model for HOS. Keep MIT OR Apache-2.0 for cleared HOS software, including future additions, to the extent authorized by the relevant rightsholders. No component had opted in; no grant changes. Retain the prior history, third-party exceptions and independent component review. This decision does not apply to other projects.
+
+Ada (ChatGPT) updated existing policy and review infrastructure from `0126d0a`: `AGENTS.md`, `CONTRIBUTING.md`, `LICENSING.md`, `README.md`, `PROVENANCE.md`, `tests/licensing.py`, `LICENSES/inventory.tsv`. Removed the unused reference `LICENSES/PolyForm-Noncommercial-1.0.0.txt` and its pin, not an applicable notice. No new component or third-party material. External wiki and release guidance still need review.
 
 ## Before distributing
 

@@ -12,7 +12,7 @@ Bryan Maynard sets the goals. ChatGPT drives day-to-day technical development. W
 
 ## Review checklist
 
-Reviewers should record the following in the PR or commit, not invent an author for generated code. For substantial external contributions, resolve any additional rights needed for future commercial licensing **before merging**. A separate agreement requires the contributor's informed consent; this checklist is not a CLA.
+Reviewers should record the following in the PR or commit, not invent an author for generated code. Verify permission for both licenses before merging first-party contributions. HOS does not seek a separate commercial license. This checklist is not a CLA.
 
 ```text
 Human decisions and authors:

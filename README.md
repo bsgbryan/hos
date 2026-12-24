@@ -175,7 +175,7 @@ The root Cargo workspace defaults to `hos` (the bare-metal kernel). `hos-host-te
 
 # Licensing and contributions
 
-HOS is Bryan Maynard's personal project. MayB Games has no ownership or special licensing rights in HOS. The current HOS software, including the adventure and explorer, remains available under [MIT](LICENSE-MIT) or [Apache-2.0](LICENSE-APACHE), including for commercial use. The noncommercial policy is for separately approved future components only. Read the [licensing boundaries](LICENSING.md) and [contribution policy](CONTRIBUTING.md) before submitting work.
+HOS is Bryan Maynard's personal project. MayB Games has no ownership or special licensing rights in HOS. The current HOS software, including the adventure and explorer, remains available under [MIT](LICENSE-MIT) or [Apache-2.0](LICENSE-APACHE), including for commercial use. Bryan chose the same permissive model for future cleared HOS software, without a separate commercial license. Read the [licensing boundaries](LICENSING.md) and [contribution policy](CONTRIBUTING.md) before submitting work.
 
 Run `make test_licensing` in a Git checkout with Python 3.11+ to check [reviewed paths and notices](LICENSING.md#inventory-review). This also runs with `make test_diagnostics` and `make test`. The [v0.27 review](PROVENANCE.md#v0270-review) identifies candidates for future decisions; it does not relicense the adventure, explorer or other existing code.
 

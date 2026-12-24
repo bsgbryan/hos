@@ -9,7 +9,6 @@ Cargo.lock	integration	metadata	-
 Cargo.toml	integration	metadata	-
 LICENSE-APACHE	base	license	a60eea817514531668d7e00765731449fe14d059d3249e0bc93b36de45f759f2
 LICENSE-MIT	base	license	0048aeb112c9266740e87c9a7d889ff677084f0655c4fd09d2b56d2232dbbf42
-LICENSES/PolyForm-Noncommercial-1.0.0.txt	base	license	ffcca38841adb694b6f380647e15f17c446a4d1656fed51a1e2041d064c94cc8
 LICENSES/Rust-compiler-builtins.txt	base	license	ab6eec6caf0fa5775e411c7a8bc6a45c4ef2956b0980b157ab74fc5cd62a928b
 LICENSES/inventory.tsv	review	document	-
 LICENSING.md	integration	document	-

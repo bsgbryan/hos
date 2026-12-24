@@ -13,6 +13,7 @@ from typing import NamedTuple
 ROOT = Path(__file__).resolve().parents[1]
 INDEX = 'LICENSES/inventory.tsv'
 DUAL = 'MIT OR Apache-2.0'
+POLICY = f'**Cleared HOS software: {DUAL}. No separate commercial license.**'
 REV = '58e3a396032e735eb9a30bcf1e20c832aaa27181'
 LEGION = {'package': 'bsgbryan-legion', 'version': '=0.1.0', 'git': 'https://github.com/bsgbryan/legion', 'rev': REV}
 LOCKED = {'name': LEGION['package'], 'version': '0.1.0', 'source': f"git+{LEGION['git']}?rev={REV}#{REV}"}
@@ -21,8 +22,7 @@ GROUPS = {'base', 'integration', 'block', 'hosfs', 'ecs', 'simulation', 'graphic
           'kenney', 'adventure', 'explorer', 'review'}
 ART = 'assets/kenney_micro-roguelike/'
 PINNED = {
-    'license': {'LICENSE-MIT', 'LICENSE-APACHE', 'LICENSES/Rust-compiler-builtins.txt',
-                'LICENSES/PolyForm-Noncommercial-1.0.0.txt'},
+    'license': {'LICENSE-MIT', 'LICENSE-APACHE', 'LICENSES/Rust-compiler-builtins.txt'},
     'credits': {'THIRD_PARTY.md'},
     'CC0-1.0': {ART + 'License.txt', ART + 'Tilesheet.txt',
                 ART + 'Tilemap/colored_tilemap_packed.png', 'src/kenney.bin'},
@@ -131,7 +131,7 @@ def check_file(path, entry, data):
                 or {pkg['name'] for pkg in packages if pkg != LOCKED} != set(MANIFESTS.values())
                 or len({pkg['version'] for pkg in packages if pkg != LOCKED}) != 1):
             return 'review dependency provenance and distribution notices'
-    elif path == 'LICENSING.md' and '**None at this revision.**' not in text:
+    elif path == 'LICENSING.md' and POLICY not in text.splitlines():
         return 'review component designations and package terms'
     return None
 
@@ -174,7 +174,7 @@ class Licensing(unittest.TestCase):
     def setUp(self):
         self.paths = REQUIRED | {'src/library.rs', 'src/console.rs'}
         self.files = dict.fromkeys(self.paths, b'fixture')
-        self.files['LICENSING.md'] = b'**None at this revision.**'
+        self.files['LICENSING.md'] = POLICY.encode()
         for path, name in MANIFESTS.items():
             self.files[path] = (f'[package]\nname = "{name}"\nlicense = "{DUAL}"\n'
                                 'version.workspace = true\npublish = false\nautotests = false\n[dependencies]\n'
@@ -266,6 +266,13 @@ class Licensing(unittest.TestCase):
             self.files['Cargo.lock'] = bad
             self.assertEqual(self.scan(self.paths), ['Cargo.lock: review dependency provenance and distribution notices'])
         self.files['Cargo.lock'] = lock
+        self.assertEqual(self.scan(self.paths), [])
+
+    def test_retired_policy(self):
+        for policy in ('**None at this revision.**', POLICY.replace(DUAL, 'MIT'), POLICY.replace('No separate', 'Separate')):
+            self.files['LICENSING.md'] = policy.encode()
+            self.assertEqual(self.scan(self.paths), ['LICENSING.md: review component designations and package terms'])
+        self.files['LICENSING.md'] = POLICY.encode()
         self.assertEqual(self.scan(self.paths), [])
 
     def test_dependency_and_policy_drift(self):

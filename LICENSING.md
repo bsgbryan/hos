@@ -8,15 +8,13 @@ Kenney's Micro Roguelike 1.4 artwork in `assets/kenney_micro-roguelike/`, the re
 
 This policy does not revoke prior grants. People may continue to use earlier permissive releases commercially under their existing terms. A copyright line, rewrite, Git commit, or absence of dependencies does not prove sole ownership.
 
-## New, separately licensed components
+## First-party direction
 
-Bryan Maynard has chosen a noncommercial community / separate commercial permission model for future HOS software that is cleared for it. The community terms for those components are the unmodified [PolyForm Noncommercial 1.0.0](LICENSES/PolyForm-Noncommercial-1.0.0.txt) ([SPDX reference](https://spdx.org/licenses/PolyForm-Noncommercial-1.0.0.html)). The model is **prospective and opt-in by component**, not a new condition on existing code. Including a license text here does not relicense any file.
+**Cleared HOS software: MIT OR Apache-2.0. No separate commercial license.**
 
-| Scope | Effective terms |
-| --- | --- |
-| Current kernel, build tools, tests and HOS documentation | MIT OR Apache-2.0, subject to existing third-party terms |
-| Inherited sources, Rust runtime, license texts and notices | Retain applicable upstream terms and attribution. See [the distribution review](PROVENANCE.md). |
-| Components approved for PolyForm | **None at this revision.** No exclusive commercial rights over the current kernel are asserted. |
+On 2026-12-24 Bryan Maynard chose to keep this model for existing and future cleared HOS software. Either license permits commercial use subject to its terms. No component used the retired prospective model. This is a direction for review, not permission to license material we do not control. [Decision and history](PROVENANCE.md#permissive-hos-policy).
+
+HOS is Bryan’s personal project. MayB Games has no ownership or special grant. Independent games do not become HOS code by running on HOS. Review bundled software, assets, firmware and notices separately.
 
 ## Legion core
 
@@ -31,17 +29,3 @@ Before implementation, follow [the mandatory review](AGENTS.md#mandatory-licensi
 - Add or move a row only after review. Record the evidence and exact paths, preserve notices, and extend the diagnostics for any new group or kind. Review deletions too. Never regenerate the inventory from an unreviewed checkout.
 - `sha256` pins complete bytes for license texts, upstream assets, the repacked atlas and `THIRD_PARTY.md`. For source it pins the ordered attribution lines selected by `tests/licensing.py` (UTF-8, LF after each line); `-` means no pinned content. Inspect the actual diff and verify against upstream before changing a fingerprint. Check the SPDX line and Cargo terms independently.
 - The gate catches drift, not deliberate coordinated edits, new logic inside existing files, ignored files or undisclosed dependencies. It does not inspect a published archive. Manually compare shipped image contents, runtime and notices with [the distribution checklist](PROVENANCE.md#before-distributing). `target/` builds, generated demo and save disks are not inventory rows; review them separately if bundled. Do not distribute user data.
-
-## How to designate a component
-
-1. Before publishing new, separable HOS software, document the human authors, AI involvement, source history and actual rights to grant both community and commercial terms. Obtain any needed written permissions from contributors; do not infer them from a pull request. Resolve uncertainties with the rightsholders and legal counsel. Until resolved, hold the component out of releases rather than guessing its license.
-2. Record Bryan's approval, the responsible licensor, exact paths, first release and exceptions in the table above. Include `SPDX-License-Identifier: PolyForm-Noncommercial-1.0.0` on covered files and a component notice naming the licensor and crediting contributors. Use plain-text `Required Notice:` lines for notices that must accompany redistribution under PolyForm. Never remove another person's notices to make a component eligible.
-3. Keep the license text and required notices with distributions. Update package metadata, README, wiki and release inventory together. Do not ship a mixed package labeled solely MIT OR Apache-2.0. Never apply this process retroactively to material already shared under permissive terms.
-
-### Commercial use and exceptions
-
-HOS is Bryan Maynard's personal project. Bryan is the intended licensor only of material for which he holds the necessary rights. MayB Games is a potential commercial user, not an owner or licensor of HOS. It receives no special permission through that relationship. See the [decision record](PROVENANCE.md#personal-project-and-application-decision).
-
-For a **designated** component, commercial activities outside the community grant, such as selling a device bundled with the component, require separate permission from its rightsholder. Contact [Bryan Maynard](mailto:bsgbryan@gmail.com) with the component, version and proposed use. A request is not a grant. A commercial agreement cannot override someone else's rights.
-
-PolyForm is source-available, not OSI open source. It permits specified organizations' uses regardless of funding and does not limit fair use. It is **not** an absolute ban on all revenue-connected uses. If that distinction is unacceptable, obtain reviewed custom terms before designating a component. Independently written games do not become HOS code simply by running on HOS. Check separately for any bundled runtime, SDK, artwork or other copied material.

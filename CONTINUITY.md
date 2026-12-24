@@ -10,6 +10,10 @@ If nobody presses a key and no work is due, should an empty world wake the Pi fi
 - **One tick:** [the adapter](src/ecs.rs) owns the HOS queue and wakeups. Legion owns typed storage, queries and deferred changes. Finish pending work first. The [manifest](Cargo.toml) and [lock](Cargo.lock) pin Legion core 0.1.0 at `58e3a396032e735eb9a30bcf1e20c832aaa27181` deliberately. [Why the extraction stopped there](PROVENANCE.md#legion-extraction-decision--phase-23).
 - **One future world:** native application hosting is proposed for Phase 31, not a dependency update. Keep input, pacing and presentation on the host. A cheaper view cannot change history or disclose hidden facts. Board drivers, DMA, memory budgets and measured performance need independent evidence. Don’t turn a GPU intermediate format into a promise of hardware support.
 
+## Pi 3B+ checkpoint · 2026-12-24
+
+Bryan retained [permissive HOS licensing](LICENSING.md) in `290724d`. The [development disk workflow](README.md#pi-3b-development-sd-image) packages the unchanged echo path for local testing, not distribution. Verify the exact card and backup before flashing. Physical firmware boot, UART clock and interrupt-driven echo remain unverified. A useful first control is to send a carriage return with local echo off: HOS should return a newline, unlike a bare wire loopback.
+
 ## Before moving the checkpoint
 
 Follow [project rules](AGENTS.md) and [licensing review](LICENSING.md). For behavior, use the five required test categories and both board suites sequentially with exactly one board feature. For documentation, check links, inventory and `make test_licensing`. Verify the separate wiki and actual upstream tips before an authorized publication; a tracking branch can be stale.

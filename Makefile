@@ -96,7 +96,15 @@ test: test_tools test_unit test_diagnostics test_boot $(boots) test_entry test_g
 test_entry: test_boot test_exceptions
 	python3 tests/boot_entry.py $(BSP) $(QEMU_BINARY)
 
-test_tools:
+.PHONY: prepare_firmware sd_image test_sd_image test_sd_boot
+prepare_firmware sd_image test_sd_boot:
+	@test "$(BSP)" = rpi3 || { echo 'SD development image requires BSP=rpi3 (3B+ only)' >&2; exit 1; }
+	$(if $(filter test_sd_boot,$@),QEMU_BINARY="$(QEMU_BINARY)" python3 -B tests/sd_image_test.py --integration,python3 -B tools/sd_image.py $@)
+
+test_sd_image:
+	python3 -B tests/sd_image_test.py -v
+
+test_tools: test_sd_image
 	python3 -B tools/test_uart.py -v
 	python3 -B tests/kenney_test.py -v
 	python3 -B tests/library_disk_test.py -v

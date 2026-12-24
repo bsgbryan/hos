@@ -164,6 +164,22 @@ The [world](apps/adventure/src/adventure.rs) derives terrain, decoration, object
 - [Asynchronous UART writes](https://github.com/bsgbryan/hos/wiki/Asynchronous-UART-writes)
 - [UART interrupts and idle](https://github.com/bsgbryan/hos/wiki/UART-interrupts-and-idle)
 
+## Pi 3B+ development SD image
+
+What will Etcher see if we give it `kernel8.img`? Only the ARM program. The Pi needs a boot filesystem too. For a **local Pi 3B+ serial-echo experiment only**, use Python 3.11+, the [native toolchain](#development-and-testing) and cached Cargo dependencies. These commands build ordinary files, never write a card:
+
+```sh
+make prepare_firmware BSP=rpi3  # explicit HTTPS downloads from Raspberry Pi's GitHub repository
+make sd_image BSP=rpi3          # offline; prints the complete disk image path
+make test_sd_boot BSP=rpi3      # inspect the files and boot the extracted kernel in QEMU
+```
+
+The first step caches seven [pinned files and notices](PROVENANCE.md#pi-3b-local-development-image) in `target/firmware/`. A bad digest stops the build; remove only the named bad cache file and repeat preparation. `make clean` also removes this cache and local bundles. The second step builds an isolated echo kernel, not the loose `kernel8.img`. Look in the printed `target/sd/rpi3/<SHA-256>/` directory for `hos-rpi3.img`, its checksum, `manifest.json` and `notices/`. Run `shasum -a 256 -c hos-rpi3.img.sha256` there. A damaged existing bundle is rejected, not repaired in place; move it aside before rebuilding. **Mixed third-party terms: keep the bundle local.**
+
+The 64 MiB raw disk has a partition table and a 63 MiB FAT32 boot partition at sector 2048 (512-byte sectors). The [builder](tools/sd_image.py) fixes the boot settings for 64-bit UART0 at 48 MHz with Bluetooth disabled. Expect `HOS ready: UART echo` at 921600 baud, 8N1. QEMU's `raspi3b` checks echo after direct kernel loading, **not** Pi firmware, Etcher or physical 3B+ boot. `make test_sd_image` exercises disposable fixtures without network or firmware; six builds and content inspections have a 10-second host regression budget. Try `make sd_image BSP=rpi4` to see the board guard.
+
+**Flashing erases the selected device.** Confirm the exact spare card and backup first. Select the complete `hos-rpi3.img` in Etcher, never `kernel8.img`. Do not format the boot card with HOSFS: its raw sector zero overlaps the partition table. Keep writable demos on separate disposable images.
+
 ## Development and testing
 
 The root Cargo workspace defaults to `hos` (the bare-metal kernel). `hos-host-tests` owns the six existing native test harnesses. `make adventure_image` and `make explorer_image` build `hos-adventure` and `hos-explorer` respectively. These are bootable images, not standalone libraries: each compiles the shared kernel entry point with its application enabled. The root features remain available for compatibility. All four members use the same lockfile, edition and version, with one shared Git dependency: the independently maintained HOS ECS extraction, `bsgbryan-legion`. Run `cargo fetch --locked` once with network access to cache the pinned revision; no sibling repository or Wasm runtime is required. `make test_legion` runs the portable tests from that same checkout. Build the kernel with `make kernel BSP=rpi3` and run the native member with `RUSTFLAGS="-D warnings -D linker-messages" cargo test --locked -p hos-host-tests --target host-tuple --features bsp_rpi3`. Substitute `rpi4` in both commands for Pi 4. Do not build the entire workspace for one target: native tests need `std`, while the kernel needs the Pi linker script. `make test_unit` retains the direct rustc harness checks.

@@ -16,13 +16,29 @@ Bryan retained [permissive HOS licensing](LICENSING.md) in `290724d`. The [devel
 
 2026-12-24 · Bryan Maynard flashed the Pi 3B+ development image with Etcher and applied Micro-USB power. Ada (ChatGPT) captured one boot on Apple Silicon macOS via CP2102 at 921600 8N1, ground and Pi TX only. HOS 0.33.0, packaging `b9fc6a0`, local image SHA-256 `821b9e26ef2280527bb43717926106b749f9ad396b552ba48fc9ea36625095da` (no card readback). The kernel reported EL1, MMU/caches/stack verified, online mask `0xf`, initialization 55,244,115 ns and `HOS ready: UART echo` at 0.068227 s. Not power-on timing or a benchmark. Of 803 bytes, `ff ff` preceded the text and `ff 5b 0e 00` followed it; a separate five-second listen returned zero bytes. Cause unknown. Pi RX was disconnected for this capture.
 
-`Memory: none | 0 free, 0 reserved` means [discovery fell back](src/memory.rs), not that the board lacks RAM. The on-card DTB input has a zero-length memory bank and an active `/reserved-memory/linux,cma` size of 64 MiB without `reg`. [The parser](src/memory/fdt.rs) rejects unplaced active reservations. Firmware can change both before handoff. Inspect the actual handoff and first rejection before changing policy; never guess free frames.
+`Memory: none | 0 free, 0 reserved` means [discovery fell back](src/memory.rs), not that the board lacks RAM. The on-card DTB input has a zero-length memory bank and an active `/reserved-memory/linux,cma` size of 64 MiB without `reg`. [The parser](src/memory/fdt.rs) rejects unplaced active reservations. Firmware can change both before handoff. Never guess free frames.
 
 A second cold boot repeated the empty inventory and `0xf` (55,199,427 ns initialization, 803 bytes, same prefix but `9e 92 1e 00` suffix). With Pi RX connected, raw host probes verified a letter, a randomized message and CR → LF. No direct evidence yet of the wait instruction or individual interrupts.
 
 [Physical echo workload](README.md#physical-echo-on-macos), macOS 27.3 Python 3.13.3: one 128-byte request returned only 64 bytes within one second. After reopening, 64 unsolicited bytes were observed, not identified. A subsequent probe and isolated 128/256-byte trials passed. A complete rerun measured 1-byte median 0.264 ms, p99 0.384 ms; 256-byte median 4.720 ms, p99 5.301 ms, 52.53 KiB/s. This is end-to-end, not kernel latency or proof of reliable continuous streaming. Keep timeouts visible and capture late bytes before closing.
 
-Host control: with disposable copies of the pinned input, the HOS parser rejected the original, changing only `/memory@0/reg` to `0 0x3c000000`, and disabling only the CMA node. Applying both changes passed. These are synthetic inputs, not a safe memory map. [Handoff diagnostics](ARCHITECTURE.md#physical-diagnostics) now report the original validation path. QEMU 10.0.0 on Pi 3 and Pi 4 distinguished valid FDT, rejected legacy tags and an unplaced 64 MiB pool. Physical cause still unknown; capture `Handoff result:` before proposing a fix. A separate `uart_trial` kernel now measures one 128-byte exchange. QEMU checks split input and a single trailing U1 summary. No physical U1 run yet; do not infer the cause of the 64-byte timeout. Use [the handoff disk first](README.md#pi-3b-development-sd-image); keep the original echo disk for recovery. On Pi 3 release builds with rustc 1.100.0-nightly (c656540d6), `rust-size -A` reported `.text` / `.bss` bytes: normal 87,232 / 656,896, handoff 90,400 / 656,896, trial 92,848 / 657,024. All three raw images were 136,840 bytes. Alignment hides section growth; this does not measure live stack depth.
+Host control: with disposable copies of the pinned input, the HOS parser rejected the original, changing only `/memory@0/reg` to `0 0x3c000000`, and disabling only the CMA node. Applying both changes passed. These are synthetic inputs, not a safe memory map. [Handoff diagnostics](ARCHITECTURE.md#physical-diagnostics) now report the original validation path. QEMU 10.0.0 on Pi 3 and Pi 4 distinguished valid FDT, rejected legacy tags and an unplaced 64 MiB pool.
+
+A separate `uart_trial` kernel now measures one 128-byte exchange. QEMU checks split input and a single trailing U1 summary. No physical U1 run yet; do not infer the cause of the 64-byte timeout. Keep the original echo disk for recovery. On Pi 3 release builds with rustc 1.100.0-nightly (c656540d6), `rust-size -A` reported `.text` / `.bss` bytes: normal 87,232 / 656,896, handoff 90,400 / 656,896, trial 92,848 / 657,024. All three raw images were 136,840 bytes. Alignment hides section growth; this does not measure live stack depth.
+
+### Physical handoff · 2026-12-24
+
+Bryan powered the Pi 3B+; Ada (ChatGPT) captured 1,046 bytes receive-only via CP2102 at 921600 8N1. [Handoff build](README.md#pi-3b-development-sd-image) from `9f6814c`, local disk SHA-256 `85eb4f70caf103e1dd35af5544f3d7f3b2ca19058f482d4623a2101b7aa67df2` (no card readback). HOS 0.33.0 reported all four cores online, initialization 56,386,979 ns and readiness at 0.072007 s. No leading noise; trailing `ff ff 0f 00` remains unexplained.
+
+```text
+Handoff: x0=0x2eff7200 kind=FDT declared=36300 bytes
+Observed reserved base=0x0 bytes=0x1000
+Unplaced request bytes=0x4000000
+Handoff result: unplaced-reservation cursor=2504 omitted=0
+Memory: none | 0 free, 0 reserved (64 KiB frames) | guard verified
+```
+
+The first rejection is an enabled reservation without a fixed range. Its 64 MiB size matches the packaged CMA request, but the report does not identify the live node. Cursor 2504 is the parser boundary, not a physical address. Zero omissions means the trace did not fill **before rejection**, not that later RAM or reservations were inspected. Next: identify the request and inspect remaining banks without publishing a partial map. No allocation policy change.
 
 ## Before moving the checkpoint
 

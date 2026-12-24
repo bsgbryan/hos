@@ -169,6 +169,10 @@ Bryan Maynard approved separate, bounded UART instrumentation. Ada (ChatGPT) ext
 
 Ada (ChatGPT), at Bryan Maynard’s request, extended existing Pi 3B+ packaging at `1dc07ab` in `Makefile`, `tools/sd_image.py`, `tests/sd_image_test.py`, `tests/boot.py`, `README.md`, `CONTINUITY.md` and `PROVENANCE.md`. Original HOS integration under existing MIT OR Apache-2.0 scope to the extent authorized, no new source paths or dependencies. Local `target/sd/rpi3/<mode>/<digest>/hos-rpi3-<mode>.img` bundles (`handoff`, `uart_trial`) have the same pinned third-party inputs, notices, checksum and distribution restrictions as the [development disk](#pi-3b-local-development-image). Only the HOS kernel and bundle metadata selection change. External wiki pending.
 
+## Physical handoff observation
+
+Bryan Maynard operated the Pi 3B+ and authorized recording physical tests. Ada (ChatGPT) extended `CONTINUITY.md` and `PROVENANCE.md` at `46a456e` from the receive-only handoff capture and existing parser. Existing documentation terms, no new paths or third-party material. External wiki update pending.
+
 ## Before distributing
 
 Ship the relevant source and runtime notices alongside the raw image, not just in a Git checkout: [MIT](LICENSE-MIT), [Apache-2.0](LICENSE-APACHE), [third-party credits](THIRD_PARTY.md), and [compiler-builtins terms](LICENSES/Rust-compiler-builtins.txt). Preserve the notices in source distributions. Refresh the inventory for any new version, toolchain, bundled firmware, board files, SDK or host tools. No firmware, physical device, third-party chainloader, or commercial bundle was audited. LTO can obscure origins. Do not treat these checks as an exhaustive license scan or as authority to relicense the tree.

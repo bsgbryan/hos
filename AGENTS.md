@@ -46,7 +46,7 @@ Treat Raspberry Pi as the first platform. Keep board registers, interrupt mechan
 
 - Keep cooperative work bounded and nonblocking. Core 0 owns the UART and alarm scheduler; cores 1–3 run pinned jobs. Defer application work out of interrupt handlers and preserve tickless idle.
 - Make resource limits and exhaustion behavior explicit. Transfer ownership across cores through channels or synchronized storage. Masking local interrupts alone does not protect shared state from other cores.
-- For performance claims, say what was measured and where. Both Pi 3 and Pi 4 have been tested in QEMU; physical board validation is still pending. Emulator timings are not hardware benchmarks.
+- For performance claims, say what was measured and where. Both Pi 3 and Pi 4 have been tested in QEMU. See the [limited physical Pi 3B+ evidence](CONTINUITY.md#physical-pi-3b-boot); do not generalize a boot banner to full board support. Emulator timings are not hardware benchmarks.
 
 ## Validation
 

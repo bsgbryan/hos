@@ -88,6 +88,41 @@ A four-byte write of `HOS!` times out with `bytes = 2`. Retrying the entire mess
 
 See the [UART design notes](https://github.com/bsgbryan/hos/wiki/Asynchronous-UART-writes) and try `make test_io BSP=rpi3` for backpressure and timeout scenarios.
 
+## Proposed physical diagnostics
+
+The Mac received 64 bytes of a 128-byte echo before its deadline. Did the Pi receive all 128? The [physical evidence](CONTINUITY.md#physical-pi-3b-boot) cannot answer that. Another puzzle comes first: how did a kernel with working stacks find zero allocatable frames?
+
+**Design only.** Start with a boot report and unchanged echo. Add a separately selected counter experiment later. Neither belongs in the default kernel. Use isolated build directories, distinct image names, manifest modes and banners, never an in-place firmware edit. Reject conflicting image features. No heap, disk writes, periodic tick, arbitrary address reads or new Legion dependency.
+
+### First checkpoint: where did memory discovery stop?
+
+1. In [kernel initialization](src/main.rs), core 0 still owns the firmware pointer in `x0` via the `firmware` argument. Capture facts during [discovery](src/memory.rs), **before** translation changes. Retain only copied integers and reason codes; never revisit an old pointer to print a diagnostic. Use the existing trusted-pointer contract; an aligned address alone does not prove readability.
+2. Carry the first failure out of [record validation and frame selection](src/memory/physical.rs) and the [device-tree parser](src/memory/fdt.rs). Distinguish null, misalignment, overlap, bounds, unsupported format, header, token/property, range, unplaced active reservation, missing RAM and reservation overlapping the image. Include a byte offset or range index where known. Keep legacy tag failures distinct. Do not add a more permissive second parser.
+3. Budget 512 bytes of boot-core scratch including at most eight observed ranges in wire order (kind, physical base and length in bytes). Count omitted ranges; reaching the reporting limit never stops validation. An unplaced request has no base, not base zero. Never print untrusted strings or raw memory. On rejection discard **all** candidate frames as today. An early failure says nothing about later nodes.
+4. After driver setup, before runtime dispatch, emit at most 12 timestamped lines via the [boot writer](src/print.rs): pointer, record kind, declared length if known, bounded ranges, omitted count and first failure or accepted totals. Leave the existing `Memory:` line and echo contract intact. No output before UART initialization is guaranteed. A capture starting late requires a new cold boot.
+
+For example, an enabled pool with `size` but no `reg` must still reject, while a disabled size-only pool need not reserve a range. A zero-byte RAM bank is a separate error. The file on the card is not the firmware handoff. Change one cause per fixture; never disable a live reservation or substitute a guessed bank to obtain a green test.
+
+### Second checkpoint: which side stopped moving?
+
+Every byte value is legal echo data. A magic query character would corrupt the measurement. Prefer a separate, explicitly identified lab session over inserting unsolicited log lines into the normal stream. Proposed experiment: one fixed 128-byte trial per boot, with baseline and final snapshots. Arm only after a distinct ready banner. The host sends one payload, expects exactly 128 transformed bytes (CR becomes LF), then reads a separate bounded summary. No in-band command parsing. Do not run `test_hardware` against this mode.
+
+| Observation | Owner and interpretation |
+| --- | --- |
+| UART IRQ entries, receive/timeout and transmit flags | Core 0 counts the existing masked-status sample, not a second register read. Multiple flags can share one entry. |
+| Received bytes, framing/parity/break/overrun flags, queue drops | Count on the original PL011 data-register read before narrowing. Reuse the [queue](src/bsp/device_driver/uart_rx.rs) drop count. Overrun is evidence of loss, not an exact byte count. |
+| Empty waits and returns, console and I/O turns | Count only core 0 scheduler waits around [WFI](src/interrupt.rs), not worker waits. A return need not mean UART activity or time spent asleep. Reuse [task statistics](src/runtime/scheduler.rs). |
+| Accepted bytes, full observations, pending writes and subsequent progress | Reuse [I/O statistics](src/io.rs). Count recovery once on the first accepted byte after a stall episode. FIFO acceptance does not prove wire delivery. |
+
+Use saturating counters and bounded core-0 snapshots with local interrupts masked, no nested queue locks. Never format or transmit from an interrupt. Freeze the final snapshot after the last echo byte reaches the FIFO, before summary submission. Send at most four 64-byte summary writes via [the existing dispatcher](src/io/service.rs), one per turn, retaining rejected work until space is signalled. No second writer. If input is lost or TX stops, the report may never arrive: the host fails after one second and records partial counts, not a fabricated diagnosis. A fresh boot resets the trial. A watchdog or independent observation channel is a separate experiment; a timer could wake the very stall we seek.
+
+### Evidence required before a card change
+
+- Host: verify valid and malformed records, late rejection after valid ranges, overflow, saturation, simultaneous IRQ flags, a full queue and recovery. Compare allocation and echo outcomes with instrumentation absent. Require exact conflict diagnostics.
+- Emulation: extend [boot checks](tests/boot.py) for positive and fallback records, byte order, partial requests, no unsolicited output and stalled writes. Run both board suites sequentially. QEMU cannot validate Pi firmware or reproduce USB buffering.
+- Cost: compare fresh normal and opt-in binaries and linked sections with the same toolchain. Check normal output for absent diagnostic records and symbols. Report scratch, stack and image deltas separately: the [linker](src/bsp/raspberrypi/kernel.ld) aligns sections to 64 KiB. Reference only: the packaged 0.33.0 Pi 3 echo kernel was 136,840 bytes (SHA-256 `a911341ba8be3560d73138d82b14e61bd41a73cb477e86718c28e10afb0d3cd3`).
+- Physical: keep a known-good echo card or recoverable image. Get explicit media confirmation. Compare cold boots and identical payloads with and without measurement. Report missing summaries and timeouts alongside successes, never infer the culprit from a 64-byte boundary alone.
+
 ## Why can’t a worker just move the player?
 
 What if core 0 is halfway through finding everything that can move? Removing an entity at that instant could change the very rows it’s walking. HOS passes a request, not a mutable world reference. The pinned [Legion core](https://github.com/bsgbryan/legion/tree/58e3a396032e735eb9a30bcf1e20c832aaa27181) owns the traversal; HOS decides when it gets another turn.

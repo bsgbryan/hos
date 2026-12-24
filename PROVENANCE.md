@@ -153,6 +153,10 @@ Bryan Maynard ran the Pi 3B+ setup and approved recording the observation. Ada (
 
 Bryan Maynard approved exercising the connected Pi 3B+ echo image and automating host measurements. Ada (ChatGPT) extended the HOS serial integration at `c1c34be`: `tools/hardware.py` uses `tools/uart.py` for the existing HOS-only protocol, `tools/test_uart.py` exercises it on disposable terminals, `Makefile` keeps device access opt-in. `README.md`, `CONTINUITY.md`, `LICENSES/inventory.tsv` and this record cover the procedure and evidence. Original additions under the existing MIT OR Apache-2.0 integration terms to the extent authorized, no third-party implementation, new component or changed grants. External wiki update pending.
 
+## Physical diagnostics design
+
+At Bryan Maynard’s request Ada (ChatGPT) extended the existing documentation at `b5687d4` in `ARCHITECTURE.md`, `CONTINUITY.md` and `PROVENANCE.md`. Original proposal based on the inventoried kernel, its local packaged echo image and observed serial results. No imported material, software, new inventory paths or changed grants. No implementation or physical validation of the proposal yet. External wiki update pending.
+
 ## Before distributing
 
 Ship the relevant source and runtime notices alongside the raw image, not just in a Git checkout: [MIT](LICENSE-MIT), [Apache-2.0](LICENSE-APACHE), [third-party credits](THIRD_PARTY.md), and [compiler-builtins terms](LICENSES/Rust-compiler-builtins.txt). Preserve the notices in source distributions. Refresh the inventory for any new version, toolchain, bundled firmware, board files, SDK or host tools. No firmware, physical device, third-party chainloader, or commercial bundle was audited. LTO can obscure origins. Do not treat these checks as an exhaustive license scan or as authority to relicense the tree.

@@ -22,7 +22,7 @@ A second cold boot repeated the empty inventory and `0xf` (55,199,427 ns initial
 
 [Physical echo workload](README.md#physical-echo-on-macos), macOS 27.3 Python 3.13.3: one 128-byte request returned only 64 bytes within one second. After reopening, 64 unsolicited bytes were observed, not identified. A subsequent probe and isolated 128/256-byte trials passed. A complete rerun measured 1-byte median 0.264 ms, p99 0.384 ms; 256-byte median 4.720 ms, p99 5.301 ms, 52.53 KiB/s. This is end-to-end, not kernel latency or proof of reliable continuous streaming. Keep timeouts visible and capture late bytes before closing.
 
-Host control: with disposable copies of the pinned input, the HOS parser rejected the original, changing only `/memory@0/reg` to `0 0x3c000000`, and disabling only the CMA node. Applying both changes passed. These are synthetic inputs, not a safe memory map. Next: instrument the firmware handoff and rejection stage without relaxing reservation checks.
+Host control: with disposable copies of the pinned input, the HOS parser rejected the original, changing only `/memory@0/reg` to `0 0x3c000000`, and disabling only the CMA node. Applying both changes passed. These are synthetic inputs, not a safe memory map. Next: [proposed physical diagnostics](ARCHITECTURE.md#proposed-physical-diagnostics), starting with the firmware handoff and first rejection without relaxing reservation checks. No diagnostic image built yet.
 
 ## Before moving the checkpoint
 

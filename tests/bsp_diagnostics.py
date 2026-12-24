@@ -109,6 +109,12 @@ class BoardSelection(unittest.TestCase):
         # Reject unrelated build failures and cascades of kernel errors.
         self.assertEqual(errors, [(['build.rs'], expected)], result.stderr)
 
+    def test_exclusive_lab_images(self):
+        for mode in ('handoff',):
+            for feature in ('memory_test', 'io_test', 'simulation', 'desktop', 'explorer', 'scheduler_test'):
+                self.assert_rejected('Physical diagnostics require an exclusive serial image.',
+                                     'bsp_rpi3', mode, feature)
+
     def test_no_board(self):
         self.assert_rejected('No BSP selected. Enable exactly one of `bsp_rpi3` or `bsp_rpi4`.')
 
@@ -163,7 +169,7 @@ class BoardSelection(unittest.TestCase):
                                      board, 'desktop', feature)
 
     def test_service_images_have_no_unexpected_diagnostics(self):
-        features = ('io_test', 'block_test', 'fs_test', 'ecs_test', 'simulation', 'sim_test', 'graphics', 'adventure', 'explorer')
+        features = ('handoff', 'io_test', 'block_test', 'fs_test', 'ecs_test', 'simulation', 'sim_test', 'graphics', 'adventure', 'explorer')
         for board, feature in itertools.product(('bsp_rpi3', 'bsp_rpi4'), features):
             with self.subTest(board=board, feature=feature):
                 result = check_kernel(board, feature)

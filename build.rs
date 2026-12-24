@@ -20,6 +20,12 @@ compile_error!("Adventure requires exclusive simulation and SD access; disable s
     feature = "scheduler_test", feature = "io_test")))]
 compile_error!("Explorer requires exclusive console and storage access; disable simulation and conflicting test images.");
 
+#[cfg(all(feature = "handoff", any(feature = "simulation", feature = "explorer", feature = "sim_test",
+    feature = "fs_test", feature = "block_test", feature = "scheduler_test", feature = "io_test",
+    feature = "ecs_test", feature = "channel_test", feature = "exception_test", feature = "timer_test",
+    feature = "memory_test", feature = "smp_test")))]
+compile_error!("Physical diagnostics require an exclusive serial image.");
+
 fn main() {
     // The native harnesses reuse the BSP guards, but never the Pi linker script.
     if env!("CARGO_PKG_NAME") == "hos-host-tests" {

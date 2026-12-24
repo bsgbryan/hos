@@ -157,6 +157,10 @@ Bryan Maynard approved exercising the connected Pi 3B+ echo image and automating
 
 At Bryan Maynard’s request Ada (ChatGPT) extended the existing documentation at `b5687d4` in `ARCHITECTURE.md`, `CONTINUITY.md` and `PROVENANCE.md`. Original proposal based on the inventoried kernel, its local packaged echo image and observed serial results. No imported material, software, new inventory paths or changed grants. No implementation or physical validation of the proposal yet. External wiki update pending.
 
+## Handoff evidence
+
+Bryan Maynard approved the bounded observation design. Ada (ChatGPT) extended existing memory discovery, kernel entry and validation at `c811321` in `src/memory.rs`, `src/memory/physical.rs`, `src/memory/fdt.rs`, `src/main.rs`, `Cargo.toml`, `build.rs`, `Makefile`, `tests/boot.py`, `tests/bsp_diagnostics.py`, `ARCHITECTURE.md`, `README.md`, `CONTINUITY.md` and `PROVENANCE.md`. Original diagnostic changes under the existing MIT OR Apache-2.0 terms to the extent authorized; preserve Andre Richter and tutorial notices. No new licensable component, imported material or new tracked paths. Generated QEMU fixtures stay under `target/`; external wiki updates pending.
+
 ## Before distributing
 
 Ship the relevant source and runtime notices alongside the raw image, not just in a Git checkout: [MIT](LICENSE-MIT), [Apache-2.0](LICENSE-APACHE), [third-party credits](THIRD_PARTY.md), and [compiler-builtins terms](LICENSES/Rust-compiler-builtins.txt). Preserve the notices in source distributions. Refresh the inventory for any new version, toolchain, bundled firmware, board files, SDK or host tools. No firmware, physical device, third-party chainloader, or commercial bundle was audited. LTO can obscure origins. Do not treat these checks as an exhaustive license scan or as authority to relicense the tree.

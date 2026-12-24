@@ -64,8 +64,9 @@ extern "C" fn kernel_init(firmware: usize) -> ! {
   exception::handling_init();
   let start = time::time_manager().uptime();
 
+  let mut trace = memory::Trace::default();
   // SAFETY: x0 is the trusted firmware handoff, consumed before page zero disappears.
-  let frames = unsafe { memory::discover(firmware) };
+  let frames = unsafe { memory::discover(firmware, &mut trace) };
   let source = frames.source;
   let layout = bsp::memory::mmu::virt_mem_layout();
   // Pre-translation panics cannot print. On failure boot without the aperture
@@ -108,6 +109,8 @@ extern "C" fn kernel_init(firmware: usize) -> ! {
   } else {
     warn!("SMP: startup timed out, online mask {:#x}", online);
   }
+  #[cfg(feature = "handoff")]
+  memory::report(firmware, trace);
   let stats = memory::frame_stats();
   info!("Memory: {} | {} free, {} reserved (64 KiB frames) | guard verified", source, stats.free, stats.reserved);
   layout.print_layout();

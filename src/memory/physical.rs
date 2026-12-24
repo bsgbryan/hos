@@ -86,11 +86,16 @@ impl Frames {
   }
 }
 
-fn atags(mut bytes: &[u8], mut region: impl FnMut(usize, usize, bool) -> Option<()>) -> Option<()> {
+fn atags(mut bytes: &[u8], trace: &mut fdt::Trace, mut region: impl FnMut(usize, usize, bool) -> Option<()>) -> Option<()> {
   fn word(bytes: &[u8]) -> Option<usize> { Some(u32::from_le_bytes(*bytes.first_chunk()?) as usize) }
+  #[cfg(any(test, feature = "handoff"))]
+  let total = bytes.len();
   let mut first = true;
   let mut ram = false;
   loop {
+    trace.check("legacy-tag");
+    #[cfg(any(test, feature = "handoff"))]
+    { trace.record.offset = total - bytes.len(); }
     let words = word(bytes)?;
     let tag = word(bytes.get(4..)?)?;
     if first && tag != 0x5441_0001 { return None; }
@@ -98,10 +103,18 @@ fn atags(mut bytes: &[u8], mut region: impl FnMut(usize, usize, bool) -> Option<
       (0, 0) => return ram.then_some(()),
       (0x5441_0001, 2 | 5) if first => (),
       (0x5441_0002, 4) => {
-        region(word(bytes.get(12..)?)?, word(bytes.get(8..)?)?, false)?;
+        let start = word(bytes.get(12..)?)?;
+        let size = word(bytes.get(8..)?)?;
+        trace.range(start, size, false);
+        region(start, size, false)?;
         ram = true;
       }
-      (0x5442_0005, 4) => region(word(bytes.get(8..)?)?, word(bytes.get(12..)?)?, true)?,
+      (0x5442_0005, 4) => {
+        let start = word(bytes.get(8..)?)?;
+        let size = word(bytes.get(12..)?)?;
+        trace.range(start, size, true);
+        region(start, size, true)?;
+      }
       _ => return None,
     }
     bytes = bytes.get(words * 4..)?;
@@ -111,7 +124,14 @@ fn atags(mut bytes: &[u8], mut region: impl FnMut(usize, usize, bool) -> Option<
 
 /// The two bitmaps make carveouts independent of record order. Never publish
 /// a partially parsed map. Clip before rounding, including for banks above 4 GiB.
+#[cfg(test)]
 pub(crate) fn discover(bytes: &[u8], address: usize, kernel_end: usize, limit: usize) -> Option<Frames> {
+  inventory(bytes, address, kernel_end, limit, &mut fdt::Trace::default())
+}
+
+pub(crate) fn inventory(
+  bytes: &[u8], address: usize, kernel_end: usize, limit: usize, trace: &mut fdt::Trace,
+) -> Option<Frames> {
   let mut frames = Frames::empty();
   let mut reserved = Bitmap([0; WORDS]);
   let limit = limit.min(1usize << 32);
@@ -126,13 +146,15 @@ pub(crate) fn discover(bytes: &[u8], address: usize, kernel_end: usize, limit: u
     Some(())
   };
   if address == 0x100 && !bytes.starts_with(&0xd00d_feedu32.to_be_bytes()) {
-    atags(bytes, add)?;
+    atags(bytes, trace, add)?;
     frames.source = "ATAG";
   } else {
-    fdt::parse(bytes, &mut add)?;
+    fdt::observe(bytes, trace, &mut add)?;
+    trace.check("blob-range");
     add(address, bytes.len(), true)?;
     frames.source = "FDT";
   }
+  trace.check("image-overlap");
   // An overlapping firmware reservation invalidates the handoff, not just that bank.
   if (1..kernel_end.div_ceil(FRAME_SIZE)).any(|page| reserved.contains(page)) { return None; }
   reserved.insert(0, kernel_end.div_ceil(FRAME_SIZE));
@@ -143,25 +165,37 @@ pub(crate) fn discover(bytes: &[u8], address: usize, kernel_end: usize, limit: u
     frames.stats.capacity += bits.count_ones() as usize;
   }
   frames.stats.free = frames.stats.capacity;
+  trace.check("accepted");
   Some(frames)
 }
 
 /// # Safety
 /// Firmware must supply readable, stable boot records outside the live image
 /// and stack. Bounds checks cannot establish that physical memory is present.
-pub(crate) unsafe fn boot_records<'a>(address: usize, kernel_end: usize, limit: usize) -> Option<&'a [u8]> {
-  if address == 0 || !address.is_multiple_of(8) { return None; }
+pub(crate) unsafe fn boot_records<'a>(address: usize, kernel_end: usize, limit: usize, trace: &mut fdt::Trace) -> Option<&'a [u8]> {
+  trace.check("null");
+  if address == 0 { return None; }
+  trace.check("alignment");
+  if !address.is_multiple_of(8) { return None; }
+  trace.check("pointer-overlap");
   let ceiling = if address < FRAME_SIZE { FRAME_SIZE } else if address >= kernel_end { limit } else { return None };
+  trace.check("bounds");
   let room = ceiling.checked_sub(address)?;
   if room < 8 { return None; }
   let ptr = address as *const u8;
   // SAFETY: the firmware contract covers the header and indicated record bytes.
   let header = unsafe { ptr.cast::<[u8; 8]>().read() };
+  trace.check("format");
   let len = if header[..4] == 0xd00d_feedu32.to_be_bytes() {
     let len = u32::from_be_bytes(header[4..].try_into().ok()?) as usize;
+    trace.check("fdt-length");
+    #[cfg(any(test, feature = "handoff"))]
+    { trace.record.format = "FDT"; trace.record.declared = len; }
     if !(40..=fdt::MAX_BYTES).contains(&len) || len > room { return None; }
     len
   } else if address == 0x100 {
+    #[cfg(any(test, feature = "handoff"))]
+    { trace.record.format = "ATAG"; }
     4096
   } else {
     return None;
@@ -257,16 +291,24 @@ mod tests {
 
   #[test]
   fn handoff_boundaries_are_checked_before_reading() {
-    for addr in [0, 1, P - 7, P, 8 * P, 100 * P, usize::MAX - 7] {
+    for (addr, expected) in [(0, "null"), (1, "alignment"), (P - 7, "alignment"),
+      (P, "pointer-overlap"), (8 * P, "pointer-overlap"), (100 * P, "bounds"), (usize::MAX - 7, "bounds")]
+    {
+      let mut trace = fdt::Trace::default();
       // All fail the address checks without touching memory.
-      assert!(unsafe { boot_records(addr, 9 * P, 100 * P) }.is_none());
+      assert!(unsafe { boot_records(addr, 9 * P, 100 * P, &mut trace) }.is_none());
+      assert_eq!(trace.record.reason, expected);
     }
     let mut data = [0u64; 5];
     let address = data.as_ptr().addr();
     for len in [0, 39, 40, 41, fdt::MAX_BYTES + 1] {
       data[0] = (0xd00d_feed_0000_0000u64 | len as u64).to_be();
       // The test buffer is aligned and readable up to the supplied ceiling.
-      let result = unsafe { boot_records(data.as_ptr() as usize, P, address + 40) };
+      let mut trace = fdt::Trace::default();
+      let result = unsafe { boot_records(data.as_ptr() as usize, P, address + 40, &mut trace) };
+      assert_eq!(trace.record.format, "FDT");
+      assert_eq!(trace.record.declared, len);
+      if len != 40 { assert_eq!(trace.record.reason, "fdt-length"); }
       assert_eq!(result.map(<[u8]>::len), (len == 40).then_some(40));
     }
   }

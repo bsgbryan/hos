@@ -43,11 +43,18 @@ board, mmio = {
     'raspi3b': (b'3', b'0x3f000000 - 0x4000ffff'),
     'raspi4b': (b'4', b'0xfe000000 - 0xff84ffff'),
 }[machine]
+if mode == 'normal' or mode.startswith('handoff'):
+    raw = Path(image).read_bytes()
+    for marker in (b'Handoff result:', b'unplaced-reservation'):
+        if (marker in raw) != mode.startswith('handoff'):
+            raise RuntimeError(f'wrong diagnostic selection: {marker!r}')
+    if mode.startswith('handoff') and len(raw) > 136840 + 65536:
+        raise RuntimeError('handoff image exceeds one additional 64 KiB granule')
 # A command line appends an unsupported ATAG after a valid RAM record.
 boot_args = {
     'memory': ['-dtb', str(Path(image).with_name('memory.dtb'))],
     'fallback': ['-append', 'unsupported-tag'],
-}.get(mode, [])
+}.get({'handoff': 'memory', 'handoff_pool': 'memory', 'handoff_bad': 'fallback'}.get(mode, mode), [])
 media = tempfile.TemporaryDirectory()
 disk = Path(media.name) / 'test.img'
 sectors = 1 << (23 if mode == 'sdhc' else 16)
@@ -75,13 +82,26 @@ with tempfile.TemporaryDirectory() as trace_dir, subprocess.Popen(
         expect(b'Current privilege level: EL1')
         expect(b'MMU, caches and boot stack verified')
         expect(b'SMP: online mask 0xf, worker stacks verified')
-        source = {'memory': b'FDT', 'fallback': b'none'}.get(mode, b'ATAG')
+        if mode == 'handoff':
+            expect(rb'Handoff: x0=0x[0-9a-f]+ kind=FDT declared=[1-9][0-9]* bytes')
+            expect(b'Observed RAM base=0x0 bytes=0x3c000000')
+            expect(b'Observed reserved base=0x40ffff bytes=0x2')
+            expect(rb'Handoff result: accepted cursor=[0-9]+ omitted=0')
+        if mode == 'handoff_bad':
+            expect(b'Handoff: x0=0x100 kind=ATAG declared=0 bytes')
+            expect(rb'Handoff result: legacy-tag cursor=[1-9][0-9]* omitted=0')
+        if mode == 'handoff_pool':
+            expect(rb'Handoff: x0=0x[0-9a-f]+ kind=FDT declared=[1-9][0-9]* bytes')
+            expect(b'Unplaced request bytes=0x4000000')
+            expect(rb'Handoff result: unplaced-reservation cursor=[1-9][0-9]* omitted=0')
+        source = {'memory': b'FDT', 'handoff': b'FDT', 'fallback': b'none', 'handoff_bad': b'none',
+                  'handoff_pool': b'none'}.get(mode, b'ATAG')
         counts = expect(b'Memory: ' + source + rb' \| (\d+) free, (\d+) reserved \(64 KiB frames\) \| guard verified')
         free, reserved = map(int, counts.groups())
-        if mode == 'fallback':
+        if mode in ('fallback', 'handoff_bad', 'handoff_pool'):
             if free or reserved:
                 raise RuntimeError('Partial memory inventory published')
-        elif not free or reserved < 8 or (mode != 'memory' and free + reserved != 15360):
+        elif not free or reserved < 8 or (mode not in ('memory', 'handoff') and free + reserved != 15360):
             raise RuntimeError(f'Unexpected frame accounting: {free} free, {reserved} reserved')
         expect(rb'0x00080000 - .*C RO +PX \| Kernel code and RO data')
         expect(mmio + rb'.*Dev RW PXN \| Primary Device MMIO')
@@ -92,7 +112,7 @@ with tempfile.TemporaryDirectory() as trace_dir, subprocess.Popen(
         expect(rb'Architectural timer resolution: [1-9][0-9]* ns')
         expect(b'1: BCM PL011 UART')
         expect(b'2: BCM GPIO')
-        if mode == 'normal':
+        if mode in ('normal', 'handoff', 'handoff_bad', 'handoff_pool'):
             # Guest counter time, not a wall-clock performance benchmark.
             expect(rb'\[ +0\.[0-9]+\] HOS ready: UART echo\n')
             if vm.stdin is None or vm.stdout is None:

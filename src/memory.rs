@@ -17,16 +17,29 @@ use crate::{
   synchronization::{SpinLock, interface::Mutex},
 };
 pub(crate) use physical::Frames;
+pub(crate) use fdt::Trace;
+
+#[cfg(feature = "handoff")]
+pub(crate) fn report(address: usize, trace: Trace) {
+  let r = trace.record;
+  let kind = if r.format.is_empty() { "unknown" } else { r.format };
+  crate::info!("Handoff: x0={:#x} kind={} declared={} bytes", address, kind, r.declared);
+  for &(base, len, reserved) in r.ranges.iter().take(r.count) {
+    crate::info!("Observed {} base={:#x} bytes={:#x}", if reserved { "reserved" } else { "RAM" }, base, len);
+  }
+  if let Some(size) = r.request { crate::info!("Unplaced request bytes={:#x}", size); }
+  crate::info!("Handoff result: {} cursor={} omitted={}", r.reason, r.offset, r.count.saturating_sub(r.ranges.len()));
+}
 pub use physical::{FRAME_SIZE, FrameStats};
 
 static FRAMES: SpinLock<Option<Frames>> = SpinLock::new(None);
 
 /// # Safety
 /// Called once before translation, with the bootloader's readable metadata pointer.
-pub(crate) unsafe fn discover(address: usize) -> Frames {
+pub(crate) unsafe fn discover(address: usize, trace: &mut Trace) -> Frames {
   let end = kernel_end();
-  unsafe { physical::boot_records(address, end, RAM_LIMIT) }
-    .and_then(|bytes| physical::discover(bytes, address, end, RAM_LIMIT))
+  unsafe { physical::boot_records(address, end, RAM_LIMIT, trace) }
+    .and_then(|bytes| physical::inventory(bytes, address, end, RAM_LIMIT, trace))
     .unwrap_or_else(Frames::empty)
 }
 

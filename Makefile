@@ -90,7 +90,18 @@ nm: kernel
 host := unit register_io descriptors status controls checkpoint
 boots := test_exceptions test_timers test_scheduler test_memory test_smp test_channels test_io test_block test_fs test_ecs test_sim
 .PHONY: test test_tools test_unit test_diagnostics test_boot $(boots) $(host)
-test: test_tools test_unit test_diagnostics test_boot $(boots) test_entry test_graphics test_adventure test_explorer test_workshop test_desktop
+test: test_tools test_unit test_diagnostics test_boot test_handoff $(boots) test_entry test_graphics test_adventure test_explorer test_workshop test_desktop
+
+.PHONY: test_handoff
+test_handoff: scenario := handoff
+test_handoff:
+	$(build) --target-dir $(out) --features handoff
+	$(image) $(out)/$(elf) $(out)/kernel8.img
+	dtc -I dts -O dtb -o $(out)/memory.dtb tests/memory.dts
+	$(boot) $(out)/kernel8.img handoff
+	$(boot) $(out)/kernel8.img handoff_bad
+	fdtput -t x -p $(out)/memory.dtb /reserved-memory/pool size 0 4000000
+	$(boot) $(out)/kernel8.img handoff_pool
 
 .PHONY: test_entry
 test_entry: test_boot test_exceptions

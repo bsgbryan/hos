@@ -88,13 +88,15 @@ A four-byte write of `HOS!` times out with `bytes = 2`. Retrying the entire mess
 
 See the [UART design notes](https://github.com/bsgbryan/hos/wiki/Asynchronous-UART-writes) and try `make test_io BSP=rpi3` for backpressure and timeout scenarios.
 
-## Proposed physical diagnostics
+## Physical diagnostics
 
 The Mac received 64 bytes of a 128-byte echo before its deadline. Did the Pi receive all 128? The [physical evidence](CONTINUITY.md#physical-pi-3b-boot) cannot answer that. Another puzzle comes first: how did a kernel with working stacks find zero allocatable frames?
 
-**Design only.** Start with a boot report and unchanged echo. Add a separately selected counter experiment later. Neither belongs in the default kernel. Use isolated build directories, distinct image names, manifest modes and banners, never an in-place firmware edit. Reject conflicting image features. No heap, disk writes, periodic tick, arbitrary address reads or new Legion dependency.
+**Implemented in the `handoff` build:** a boot report followed by ordinary echo. The separately selected counter experiment below is proposed. Neither belongs in the default kernel. Use isolated build directories, distinct image names, manifest modes and banners, never an in-place firmware edit. Reject conflicting image features. No heap, disk writes, periodic tick, arbitrary address reads or new Legion dependency.
 
 ### First checkpoint: where did memory discovery stop?
+
+`make test_handoff BSP=rpi3` (or `rpi4`) checks a valid flattened device tree (FDT), invalid legacy tags (ATAG), and a synthetic size-only pool. `Handoff result:` identifies the last check reached on rejection, not a dump of every error. `cursor` is the byte position of the latest token, reservation or tag (zero before parsing); property finalization happens on the next boundary. `declared=0` means no usable length field or a zero declaration. A recorded range may itself be invalid. Only the normal `Memory:` totals describe published frames.
 
 1. In [kernel initialization](src/main.rs), core 0 still owns the firmware pointer in `x0` via the `firmware` argument. Capture facts during [discovery](src/memory.rs), **before** translation changes. Retain only copied integers and reason codes; never revisit an old pointer to print a diagnostic. Use the existing trusted-pointer contract; an aligned address alone does not prove readability.
 2. Carry the first failure out of [record validation and frame selection](src/memory/physical.rs) and the [device-tree parser](src/memory/fdt.rs). Distinguish null, misalignment, overlap, bounds, unsupported format, header, token/property, range, unplaced active reservation, missing RAM and reservation overlapping the image. Include a byte offset or range index where known. Keep legacy tag failures distinct. Do not add a more permissive second parser.

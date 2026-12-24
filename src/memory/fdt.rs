@@ -47,12 +47,55 @@ fn padding(bytes: &mut &[u8], len: usize) -> Option<()> {
   Some(())
 }
 
+// The trace cannot influence parsing. Outside the lab image it is a zero-sized sink.
+#[derive(Default)]
+pub(crate) struct Trace {
+  #[cfg(any(test, feature = "handoff"))]
+  pub record: Record,
+}
+
+#[cfg(any(test, feature = "handoff"))]
+#[derive(Default)]
+pub(crate) struct Record {
+  pub format: &'static str,
+  pub declared: usize,
+  pub reason: &'static str,
+  pub offset: usize,
+  pub ranges: [(usize, usize, bool); 8],
+  pub count: usize,
+  pub request: Option<usize>,
+}
+
+const _: () = assert!(core::mem::size_of::<Trace>() <= 512);
+
+impl Trace {
+  // Set the rejection site before each fallible operation. Early returns preserve it.
+  pub fn check(&mut self, reason: &'static str) {
+    #[cfg(any(test, feature = "handoff"))]
+    { self.record.reason = reason; }
+    let _ = reason;
+  }
+
+  pub fn range(&mut self, start: usize, size: usize, reserved: bool) {
+    self.check("range");
+    #[cfg(any(test, feature = "handoff"))]
+    {
+      let r = &mut self.record;
+      if let Some(slot) = r.ranges.get_mut(r.count) { *slot = (start, size, reserved); }
+      r.count = r.count.saturating_add(1);
+    }
+    let _ = (start, size, reserved);
+  }
+}
+
 fn emit(
+  trace: &mut Trace,
   region: &mut impl FnMut(usize, usize, bool) -> Option<()>,
   start: usize,
   size: usize,
   reserved: bool,
 ) -> Option<()> {
+  trace.range(start, size, reserved);
   start.checked_add(size)?;
   if size == 0 {
     return None;
@@ -77,6 +120,8 @@ struct Properties<'a> {
   ranges: Option<&'a [u8]>,
   reg: Option<&'a [u8]>,
   device: Option<&'a [u8]>,
+  #[cfg(any(test, feature = "handoff"))]
+  request: Option<usize>,
   status: Option<&'a [u8]>,
   initrd_start: Option<&'a [u8]>,
   initrd_end: Option<&'a [u8]>,
@@ -89,6 +134,8 @@ impl<'a> Properties<'a> {
       (Root | Reservations, b"#address-cells") => &mut self.address,
       (Root | Reservations, b"#size-cells") => &mut self.size,
       (Reservations, b"ranges") => &mut self.ranges,
+      #[cfg(any(test, feature = "handoff"))]
+      (Carveout, b"size") => { self.request = number(value); return Some(()); }
       (Memory | Carveout, b"reg") => &mut self.reg,
       (Memory | Other, b"device_type") => &mut self.device,
       (Memory | Carveout | Reservations, b"status") => &mut self.status,
@@ -168,6 +215,7 @@ impl Tree {
     &mut self,
     kind: Kind,
     p: Properties<'_>,
+    trace: &mut Trace,
     region: &mut impl FnMut(usize, usize, bool) -> Option<()>,
   ) -> Option<()> {
     use Kind::*;
@@ -195,6 +243,12 @@ impl Tree {
         if !enabled && (!reserved || p.reg.is_none()) {
           return Some(());
         }
+        if reserved && p.reg.is_none() {
+          trace.check("unplaced-reservation");
+          #[cfg(any(test, feature = "handoff"))]
+          { trace.record.request = p.request; }
+          return None;
+        }
         let reg = p.reg?;
         let stride = self.address + self.size;
         if reg.is_empty() || reg.len() % stride != 0 {
@@ -202,7 +256,7 @@ impl Tree {
         }
         for tuple in reg.chunks_exact(stride) {
           let (address, size) = tuple.split_at_checked(self.address)?;
-          emit(region, number(address)?, number(size)?, reserved)?;
+          emit(trace, region, number(address)?, number(size)?, reserved)?;
         }
         self.has_ram |= !reserved;
       }
@@ -210,7 +264,7 @@ impl Tree {
         (None, None) => (),
         (Some(a), Some(b)) if a.len() == b.len() => {
           let start = number(a)?;
-          emit(region, start, number(b)?.checked_sub(start)?, true)?;
+          emit(trace, region, start, number(b)?.checked_sub(start)?, true)?;
         }
         _ => return None,
       },
@@ -224,10 +278,17 @@ impl Tree {
 /// Reports `(physical_start, byte_size, reserved)` in wire order. Ranges can
 /// overlap; reservations take priority. The caller reserves the blob itself
 /// and must discard *all* output on failure, including callback failure.
-pub(crate) fn parse(
+#[cfg(test)]
+fn parse(blob: &[u8], region: impl FnMut(usize, usize, bool) -> Option<()>) -> Option<()> {
+  observe(blob, &mut Trace::default(), region)
+}
+
+pub(crate) fn observe(
   blob: &[u8],
+  trace: &mut Trace,
   mut region: impl FnMut(usize, usize, bool) -> Option<()>,
 ) -> Option<()> {
+  trace.check("fdt-header");
   let mut header = blob.get(..40)?;
   if word(&mut header)? != 0xd00d_feed {
     return None;
@@ -249,12 +310,15 @@ pub(crate) fn parse(
   let mut tokens = blob.get(structure..strings)?.get(..structure_len)?;
   let names = blob.get(strings..)?.get(..strings_len)?;
   loop {
+    trace.check("reservation-map");
+    #[cfg(any(test, feature = "handoff"))]
+    { trace.record.offset = structure - map.len(); }
     let start = number(take(&mut map, 8)?)?;
     let size = number(take(&mut map, 8)?)?;
     if start == 0 && size == 0 {
       break;
     }
-    emit(&mut region, start, size, true)?;
+    emit(trace, &mut region, start, size, true)?;
   }
 
   // Properties precede all children. Finalize them at the first child or
@@ -264,11 +328,16 @@ pub(crate) fn parse(
   let mut started = false;
   let mut pending = None;
   loop {
+    trace.check("token");
+    #[cfg(any(test, feature = "handoff"))]
+    { trace.record.offset = structure + structure_len - tokens.len(); }
     let token = word(&mut tokens)?;
     if matches!(token, BEGIN_NODE | END_NODE)
       && let Some((kind, properties)) = pending.take()
     {
-      tree.finish_properties(kind, properties, &mut region)?;
+      trace.check("node-properties");
+      tree.finish_properties(kind, properties, trace, &mut region)?;
+      trace.check("token");
     }
     match token {
       BEGIN_NODE => {
@@ -282,6 +351,7 @@ pub(crate) fn parse(
         pending = Some((tree.begin(depth, node)?, Properties::default()));
       }
       PROP => {
+        trace.check("property");
         let (kind, properties) = pending.as_mut()?;
         let len = word(&mut tokens)?;
         let offset = word(&mut tokens)?;
@@ -299,7 +369,10 @@ pub(crate) fn parse(
         depth = depth.checked_sub(1)?;
       }
       NOP => (),
-      END if depth == 0 && tokens.is_empty() && tree.has_ram => return Some(()),
+      END if depth == 0 && tokens.is_empty() => {
+        trace.check("missing-ram");
+        return tree.has_ram.then_some(());
+      }
       _ => return None,
     }
   }
@@ -412,6 +485,48 @@ mod tests {
       self.begin("reserved-memory");
       self.widths(1, 1);
       self.prop("ranges", &[]);
+    }
+  }
+
+  #[test]
+  fn handoff_preserves_first_failure_without_publishing_partial_ranges() {
+    use crate::physical::inventory;
+    assert!(core::mem::size_of::<Trace>() <= 512);
+    for disabled in [false, true] {
+      let mut d = Dtb::ram();
+      d.reservations();
+      d.begin("linux,cma");
+      d.cells("size", &[0x4000000]);
+      if disabled { d.prop("status", b"disabled\0"); }
+      d.end();
+      d.end();
+      let mut trace = Trace::default();
+      let frames = inventory(&d.finish(), 0x200000, 0x100000, 1 << 32, &mut trace);
+      assert_eq!(frames.is_some(), disabled);
+      assert_eq!(trace.record.ranges[0], (0, 0x4000, false));
+      assert_eq!(trace.record.request, (!disabled).then_some(0x4000000));
+      assert_eq!(trace.record.reason, if disabled { "accepted" } else { "unplaced-reservation" });
+    }
+  }
+
+  #[test]
+  fn bounded_trace_still_checks_every_tuple_and_late_overlaps() {
+    use crate::physical::inventory;
+    for (last, reason) in [(0, "range"), (1, "image-overlap"), (2, "accepted")] {
+      let mut d = Dtb::ram();
+      d.reservations();
+      d.begin("pool");
+      let mut cells = [0x400000, 1].repeat(1024);
+      cells.extend([if last == 1 { 0x10000 } else { 0x500000 }, last]);
+      d.cells("reg", &cells);
+      d.end();
+      d.end();
+      let mut trace = Trace::default();
+      let result = inventory(&d.finish(), 0x200000, 0x100000, 1 << 32, &mut trace);
+      assert_eq!(result.is_some(), last == 2);
+      assert_eq!(trace.record.reason, reason);
+      assert_eq!(trace.record.count, 1026);
+      assert_eq!(trace.record.ranges[7], (0x400000, 1, true));
     }
   }
 

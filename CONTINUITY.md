@@ -63,7 +63,13 @@ Handoff result: unplaced-reservation cursor=2504 omitted=0
 Memory: none | 0 free, 0 reserved (64 KiB frames) | guard verified
 ```
 
-Unlike the packaged zero-length placeholder, the live bank spans 948 MiB (15,168 frame-sized units **before** exclusions). The first 4 KiB is explicitly reserved. Do not infer usable frames from this survey: it does not perform image, blob or final inventory checks. The single unplaced request matches `/reserved-memory/linux,cma`. No explicit `memory-region` match does not rule out implicit consumers. [D5.2 recommendation](ARCHITECTURE.md#d52-proposal-set-the-pool-aside-before-lending-a-frame): test bounded placement in an opt-in serial image rather than silently discarding the request. Await Bryan’s decision. No allocation policy change or physical frame test yet.
+Unlike the packaged zero-length placeholder, the live bank spans 948 MiB (15,168 frame-sized units **before** exclusions). The first 4 KiB is explicitly reserved. Do not infer usable frames from this survey: it does not perform image, blob or final inventory checks. The single unplaced request matches `/reserved-memory/linux,cma`. No explicit `memory-region` match does not rule out implicit consumers. Bryan approved [bounded placement in a separate trial](ARCHITECTURE.md#d53-set-the-pool-aside-before-lending-a-frame), not a change to the default kernel.
+
+### D5.3 · after `0e44075`, 2026-12-24
+
+`make test` passed sequentially for Pi 3 and Pi 4 on macOS with rustc nightly `c656540d6` and QEMU 10.0.0. Both emulated boards verified pool exclusion and one leased frame through release and reuse; both rejected an early consumer, fragmentation and legacy tags without trial writes. Host tests reproduced 14,115 free / 1,053 reserved for the prior diagnostic geometry; a temporary copy of the packaged tree with just RAM populated also matched. Neither is a live frame test.
+
+Pi 3 `frame_trial` release: 145,136 raw bytes versus 136,840 ordinary; `.text` 101,940 versus 87,232. `rust-nm` shows `__kernel_end` at `0x1b0000`, one frame earlier than the prior handoff ELF. If the board repeats the bank, fixed exclusions and one-frame blob, predict 14,116 free / 1,052 reserved, pool `[0x37400000, 0x3b400000)`, first lease `0x1b0000`. Recheck the actual bundle before boot. No physical write result yet.
 
 ## Before moving the checkpoint
 

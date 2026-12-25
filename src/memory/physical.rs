@@ -47,11 +47,21 @@ pub(crate) struct Frames {
   first_word: usize,
   pub(crate) stats: FrameStats,
   pub(crate) source: &'static str,
+  #[cfg(any(test, feature = "frame_trial"))]
+  pub(crate) pool_base: Option<usize>,
+  #[cfg(feature = "frame_trial")]
+  pub(crate) blob_end: usize,
 }
 
 impl Frames {
   pub(crate) fn empty() -> Self {
-    Self { available: Bitmap([0; WORDS]), first_word: WORDS, stats: FrameStats::default(), source: "none" }
+    Self {
+      available: Bitmap([0; WORDS]), first_word: WORDS, stats: FrameStats::default(), source: "none",
+      #[cfg(any(test, feature = "frame_trial"))]
+      pool_base: None,
+      #[cfg(feature = "frame_trial")]
+      blob_end: 0,
+    }
   }
 
   // Only used before any frame has been issued. Page zero is always invalid.
@@ -132,6 +142,12 @@ pub(crate) fn discover(bytes: &[u8], address: usize, kernel_end: usize, limit: u
 pub(crate) fn inventory(
   bytes: &[u8], address: usize, kernel_end: usize, limit: usize, trace: &mut fdt::Trace,
 ) -> Option<Frames> {
+  build::<{ cfg!(feature = "frame_trial") }>(bytes, address, kernel_end, limit, trace)
+}
+
+pub(crate) fn build<const TRIAL: bool>(
+  bytes: &[u8], address: usize, kernel_end: usize, limit: usize, trace: &mut fdt::Trace,
+) -> Option<Frames> {
   let mut frames = Frames::empty();
   let mut reserved = Bitmap([0; WORDS]);
   let limit = limit.min(1usize << 32);
@@ -146,23 +162,64 @@ pub(crate) fn inventory(
     Some(())
   };
   if address == 0x100 && !bytes.starts_with(&0xd00d_feedu32.to_be_bytes()) {
+    if TRIAL { trace.check("trial-needs-fdt"); return None; }
     atags(bytes, trace, add)?;
     frames.source = "ATAG";
   } else {
-    fdt::observe(bytes, trace, &mut add)?;
+    if TRIAL {
+      #[cfg(any(test, feature = "frame_trial"))]
+      fdt::trial(bytes, trace, &mut add)?;
+      #[cfg(not(any(test, feature = "frame_trial")))]
+      return None;
+    } else {
+      fdt::observe(bytes, trace, &mut add)?;
+    }
     trace.check("blob-range");
     add(address, bytes.len(), true)?;
+    #[cfg(feature = "frame_trial")]
+    { frames.blob_end = address.checked_add(bytes.len())?; }
     frames.source = "FDT";
   }
   trace.check("image-overlap");
   // An overlapping firmware reservation invalidates the handoff, not just that bank.
   if (1..kernel_end.div_ceil(FRAME_SIZE)).any(|page| reserved.contains(page)) { return None; }
   reserved.insert(0, kernel_end.div_ceil(FRAME_SIZE));
+  #[cfg(any(test, feature = "frame_trial"))]
+  if TRIAL {
+    // Only now are all exclusions known, including those after the request.
+    trace.check("pool-no-fit");
+    let mut run = 0;
+    for page in (0..limit / FRAME_SIZE).rev() {
+      if frames.available.contains(page) && !reserved.contains(page) {
+        run += 1;
+        if run == fdt::POOL_BYTES / FRAME_SIZE {
+          reserved.insert(page, page + run);
+          frames.pool_base = Some(page * FRAME_SIZE);
+          break;
+        }
+      } else {
+        run = 0;
+      }
+    }
+    frames.pool_base?;
+  }
+  #[cfg(any(test, feature = "frame_trial"))]
+  let reported = if TRIAL {
+    frames.available.0.iter().map(|word| word.count_ones() as usize).sum::<usize>()
+  } else { 0 };
   for (index, bits) in frames.available.0.iter_mut().enumerate() {
     frames.stats.reserved += (*bits & reserved.0[index]).count_ones() as usize;
     *bits &= !reserved.0[index];
     if *bits != 0 { frames.first_word = frames.first_word.min(index); }
     frames.stats.capacity += bits.count_ones() as usize;
+  }
+  #[cfg(any(test, feature = "frame_trial"))]
+  if TRIAL {
+    trace.check("pool-accounting");
+    let first = frames.pool_base? / FRAME_SIZE;
+    if frames.stats.capacity + frames.stats.reserved != reported
+      || (first..first + fdt::POOL_BYTES / FRAME_SIZE).any(|page| frames.available.contains(page))
+    { return None; }
   }
   frames.stats.free = frames.stats.capacity;
   trace.check("accepted");

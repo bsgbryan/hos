@@ -178,6 +178,10 @@ The [test](tools/hardware.py) requires initial silence, verifies CR → LF with 
 
 Run `make test_handoff BSP=rpi3` with `dtc`, `fdtput` and QEMU installed. A valid tree reports `accepted`. Give it a pool with a size but no placement and expect `unplaced-reservation` followed by an empty inventory, not a guess at free memory. Both cases still echo. Can we see a bank after that pool? `Survey: complete` means a diagnostic replay reached the end with RAM, **not** that the bank is safe to use. A different survey result names the later stopping check. Keep both cursors and the `Memory:` line. See [how the boot report works](ARCHITECTURE.md#physical-diagnostics). These fixtures are not the Pi firmware’s actual handoff.
 
+### Can we lend one frame safely?
+
+`make test_frame_trial BSP=rpi3` runs a separate serial image in QEMU. It reserves one validated 64 MiB pool, checks the live mappings, then writes and reads two words at opposite ends of one ordinary frame. Look for `Frame trial: verified` and echo. A tree with an explicit consumer must instead report `Frame trial: rejected pool-binding | no writes` and zero published frames. See [the bounded trial](ARCHITECTURE.md#d53-set-the-pool-aside-before-lending-a-frame) for limits. Ordinary kernels still reject the unplaced request.
+
 ## Pi 3B+ development SD image
 
 What will Etcher see if we give it `kernel8.img`? Only the ARM program. The Pi needs a boot filesystem too. For a **local Pi 3B+ serial-echo experiment only**, use Python 3.11+, the [native toolchain](#development-and-testing) and cached Cargo dependencies. These commands build ordinary files, never write a card:

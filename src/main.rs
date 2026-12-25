@@ -124,6 +124,9 @@ extern "C" fn kernel_init(firmware: usize) -> ! {
   #[cfg(feature = "memory_test")]
   memory::test_memory(firmware);
 
+  #[cfg(feature = "frame_trial")]
+  memory::test_frame(firmware, trace.stage);
+
   #[cfg(feature = "exception_test")]
   exception::test_faults();
 

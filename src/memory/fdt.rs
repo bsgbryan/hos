@@ -52,6 +52,8 @@ fn padding(bytes: &mut &[u8], len: usize) -> Option<()> {
 pub(crate) struct Trace {
   #[cfg(any(test, feature = "handoff"))]
   pub record: Record,
+  #[cfg(feature = "frame_trial")]
+  pub stage: &'static str,
 }
 
 #[cfg(any(test, feature = "handoff"))]
@@ -74,7 +76,7 @@ pub(crate) struct Record {
 
 const _: () = assert!(core::mem::size_of::<Trace>() <= 512);
 
-#[cfg(any(test, feature = "handoff"))]
+#[cfg(any(test, feature = "handoff", feature = "frame_trial"))]
 #[derive(Default)]
 pub(crate) struct Pool {
   pub linux_cma: bool,
@@ -89,9 +91,11 @@ pub(crate) struct Pool {
   pub default_cma: bool,
   pub malformed: bool,
   seen: u16,
+  #[cfg(any(test, feature = "frame_trial"))]
+  unsupported: bool,
 }
 
-#[cfg(any(test, feature = "handoff"))]
+#[cfg(any(test, feature = "handoff", feature = "frame_trial"))]
 impl Pool {
   fn inspect(&mut self, tree: &Tree, key: &[u8], value: &[u8]) {
     let scalar = || number(value).filter(|&n| value.len() == tree.size && n != 0);
@@ -121,14 +125,18 @@ impl Pool {
       b"no-map" => { self.no_map = true; 6 }
       b"reusable" => { self.reusable = true; 7 }
       b"linux,cma-default" => { self.default_cma = true; 8 }
-      _ => return,
+      _ => {
+        #[cfg(any(test, feature = "frame_trial"))]
+        { self.unsupported |= key != b"status"; }
+        return;
+      }
     };
     self.malformed |= self.seen & (1 << bit) != 0 || (bit >= 6 && !value.is_empty());
     self.seen |= 1 << bit;
   }
 }
 
-#[cfg(any(test, feature = "handoff"))]
+#[cfg(any(test, feature = "handoff", feature = "frame_trial"))]
 fn phandle(value: &[u8]) -> Option<usize> {
   number(value).filter(|&v| value.len() == 4 && v > 0 && v < u32::MAX as usize)
 }
@@ -138,6 +146,8 @@ impl Trace {
   pub fn check(&mut self, reason: &'static str) {
     #[cfg(any(test, feature = "handoff"))]
     { self.record.reason = reason; }
+    #[cfg(feature = "frame_trial")]
+    { self.stage = reason; }
     let _ = reason;
   }
 
@@ -185,7 +195,7 @@ struct Properties<'a> {
   ranges: Option<&'a [u8]>,
   reg: Option<&'a [u8]>,
   device: Option<&'a [u8]>,
-  #[cfg(any(test, feature = "handoff"))]
+  #[cfg(any(test, feature = "handoff", feature = "frame_trial"))]
   pool: Pool,
   status: Option<&'a [u8]>,
   initrd_start: Option<&'a [u8]>,
@@ -237,6 +247,8 @@ struct Tree {
   seen_chosen: bool,
   seen_reservations: bool,
   in_reservations: bool,
+  #[cfg(any(test, feature = "frame_trial"))]
+  seen_pool_name: bool,
 }
 
 impl Tree {
@@ -275,8 +287,9 @@ impl Tree {
     }
   }
 
-  fn finish_properties<const SURVEY: bool>(
+  fn finish_properties(
     &mut self,
+    mode: &mut Mode,
     kind: Kind,
     p: Properties<'_>,
     trace: &mut Trace,
@@ -303,23 +316,37 @@ impl Tree {
           return None;
         }
         // Even disabled, reusable and no-map static carveouts are excluded.
-        // An active size-only request requires a placement policy we don't have.
+        // Only the frame trial may collect an active request for placement.
         if !enabled && (!reserved || p.reg.is_none()) {
           return Some(());
         }
         if reserved && p.reg.is_none() {
-          trace.check("unplaced-reservation");
-          #[cfg(any(test, feature = "handoff"))]
-          {
-            if SURVEY {
-              trace.record.unplaced += 1;
-              return Some(());
+          return match mode {
+            Mode::Strict => {
+              #[cfg(any(test, feature = "handoff"))]
+              {
+                trace.check("unplaced-reservation");
+                trace.record.pool = p.pool;
+                let pool = &mut trace.record.pool;
+                pool.malformed |= pool.request.is_none() || (pool.no_map && pool.reusable);
+              }
+              None
             }
-            trace.record.pool = p.pool;
-            let pool = &mut trace.record.pool;
-            pool.malformed |= pool.request.is_none() || (pool.no_map && pool.reusable);
-          }
-          return None;
+            #[cfg(any(test, feature = "handoff"))]
+            Mode::Survey => { trace.record.unplaced += 1; Some(()) }
+            #[cfg(any(test, feature = "frame_trial"))]
+            Mode::Trial { handle, .. } => {
+              trace.check("pool-contract");
+              let pool = p.pool;
+              if handle.is_some() || !pool.linux_cma || !pool.shared || !pool.default_cma
+                || !pool.reusable || pool.no_map || pool.malformed || pool.unsupported
+                || pool.alignment.is_some() || pool.windows != 0 || pool.request != Some(POOL_BYTES)
+                || pool.seen & (1 << 5) != 0
+              { return None; }
+              *handle = Some(pool.handle?);
+              Some(())
+            }
+          };
         }
         let reg = p.reg?;
         let stride = self.address + self.size;
@@ -360,14 +387,14 @@ pub(crate) fn observe(
   trace: &mut Trace,
   region: impl FnMut(usize, usize, bool) -> Option<()>,
 ) -> Option<()> {
-  let result = walk::<false>(blob, trace, region);
+  let result = walk(blob, trace, &mut Mode::Strict, region);
   #[cfg(any(test, feature = "handoff"))]
   if result.is_none() && trace.record.reason == "unplaced-reservation" {
     // Replay from the start: consumers may precede the pool. Never pass the
     // inventory callback into this walk or return its result to the caller.
     let first = trace.record.offset;
     trace.record.count = 0;
-    let complete = walk::<true>(blob, trace, |_, _, _| Some(())).is_some();
+    let complete = walk(blob, trace, &mut Mode::Survey, |_, _, _| Some(())).is_some();
     let r = &mut trace.record;
     r.survey = if complete { "complete" } else { r.reason };
     r.stopped = r.offset;
@@ -377,9 +404,37 @@ pub(crate) fn observe(
   result
 }
 
-fn walk<const SURVEY: bool>(
+enum Mode {
+  Strict,
+  #[cfg(any(test, feature = "handoff"))]
+  Survey,
+  #[cfg(any(test, feature = "frame_trial"))]
+  Trial { handle: Option<usize>, target: Option<usize>, owners: usize },
+}
+
+#[cfg(any(test, feature = "frame_trial"))]
+pub(crate) const POOL_BYTES: usize = 64 * 1024 * 1024;
+
+#[cfg(any(test, feature = "frame_trial"))]
+pub(crate) fn trial(
+  blob: &[u8], trace: &mut Trace, region: impl FnMut(usize, usize, bool) -> Option<()>,
+) -> Option<()> {
+  let mut collect = Mode::Trial { handle: None, target: None, owners: 0 };
+  walk(blob, trace, &mut collect, region)?;
+  trace.check("pool-missing");
+  let Mode::Trial { handle: Some(id), .. } = collect else { return None };
+  // The handle can be declared after a consumer. Replay without lending the
+  // frame builder to the second pass or treating diagnostic samples as proof.
+  let mut verify = Mode::Trial { handle: None, target: Some(id), owners: 0 };
+  walk(blob, trace, &mut verify, |_, _, _| Some(()))?;
+  trace.check("pool-owner");
+  matches!(verify, Mode::Trial { handle: Some(h), owners: 1, .. } if h == id).then_some(())
+}
+
+fn walk(
   blob: &[u8],
   trace: &mut Trace,
+  mode: &mut Mode,
   mut region: impl FnMut(usize, usize, bool) -> Option<()>,
 ) -> Option<()> {
   trace.check("fdt-header");
@@ -430,7 +485,7 @@ fn walk<const SURVEY: bool>(
       && let Some((kind, properties)) = pending.take()
     {
       trace.check("node-properties");
-      tree.finish_properties::<SURVEY>(kind, properties, trace, &mut region)?;
+      tree.finish_properties(mode, kind, properties, trace, &mut region)?;
       trace.check("token");
     }
     match token {
@@ -443,9 +498,15 @@ fn walk<const SURVEY: bool>(
         let node = name(&mut tokens)?;
         padding(&mut tokens, node.len() + 1)?;
         pending = Some((tree.begin(depth, node)?, Properties::default()));
-        #[cfg(any(test, feature = "handoff"))]
+        #[cfg(any(test, feature = "handoff", feature = "frame_trial"))]
         if let Some((Kind::Carveout, p)) = &mut pending {
           p.pool.linux_cma = node == b"linux,cma";
+          #[cfg(any(test, feature = "frame_trial"))]
+          if p.pool.linux_cma && matches!(mode, Mode::Trial { .. }) {
+            trace.check("pool-contract");
+            if tree.seen_pool_name { return None; }
+            tree.seen_pool_name = true;
+          }
         }
       }
       PROP => {
@@ -458,8 +519,25 @@ fn walk<const SURVEY: bool>(
           return None;
         }
         let value = take(&mut tokens, len)?;
+        #[cfg(any(test, feature = "frame_trial"))]
+        if let Mode::Trial { target: Some(id), owners, .. } = mode {
+          trace.check("pool-binding");
+          match key {
+            b"memory-region" => {
+              if len == 0 || len % 4 != 0 { return None; }
+              for cell in value.chunks_exact(4) {
+                if phandle(cell)? == *id { return None; }
+              }
+            }
+            b"phandle" | b"linux,phandle" if phandle(value)? == *id => *owners += 1,
+            _ => (),
+          }
+          trace.check("property");
+        }
+        #[cfg(any(test, feature = "handoff", feature = "frame_trial"))]
+        if *kind == Kind::Carveout { properties.pool.inspect(&tree, key, value); }
         #[cfg(any(test, feature = "handoff"))]
-        if SURVEY {
+        if matches!(mode, Mode::Survey) {
           let r = &mut trace.record;
           if key == b"memory-region" {
             r.bad_refs |= len == 0 || len % 4 != 0;
@@ -471,8 +549,6 @@ fn walk<const SURVEY: bool>(
           } else if key == b"phandle" && r.pool.handle.is_some() && phandle(value) == r.pool.handle {
             r.owners += 1;
           }
-        } else if *kind == Kind::Carveout {
-          properties.pool.inspect(&tree, key, value);
         }
         properties.add(*kind, key, value)?;
         padding(&mut tokens, len)?;
@@ -622,6 +698,139 @@ mod tests {
       assert_eq!(trace.record.pool.request, (!disabled).then_some(0x4000000));
       assert_eq!(trace.record.reason, if disabled { "accepted" } else { "unplaced-reservation" });
     }
+  }
+
+  fn trial_tree(ram: u32, early: bool, extra: impl FnOnce(&mut Dtb)) -> Dtb {
+    let mut d = Dtb::default();
+    d.begin("");
+    d.widths(1, 1);
+    let bank = |d: &mut Dtb| {
+      d.begin("memory@0");
+      d.cells("reg", &[0, ram]);
+      d.end();
+    };
+    if early { bank(&mut d); }
+    d.reservations();
+    d.begin("linux,cma");
+    d.prop("compatible", b"shared-dma-pool\0");
+    d.prop("reusable", &[]);
+    d.prop("linux,cma-default", &[]);
+    d.cells("phandle", &[64]);
+    d.cells("size", &[0x4000000]);
+    extra(&mut d);
+    d.end();
+    d.end();
+    if !early { bank(&mut d); }
+    d
+  }
+
+  fn frame_trial(d: Dtb, reason: &str) -> Option<crate::physical::Frames> {
+    let mut trace = Trace::default();
+    let result = crate::physical::build::<true>(&d.finish(), 0x2eff7200, 0x1c0000, 1 << 32, &mut trace);
+    assert_eq!(trace.record.reason, reason);
+    assert_eq!(result.is_some(), reason == "accepted");
+    result
+  }
+
+  #[test]
+  fn frame_trial_replays_pi_geometry_and_reclaims_without_lending_the_pool() {
+    const P: usize = 65536;
+    for early in [true, false] {
+      let mut d = trial_tree(0x3b400000, early, |_| ());
+      d.reserve(0, 4096);
+      assert!(collect(&d.clone().finish()).is_none());
+      let mut frames = frame_trial(d, "accepted").unwrap();
+      assert_eq!(frames.pool_base, Some(0x37400000));
+      assert_eq!((frames.stats.free, frames.stats.reserved), (14115, 1053));
+      for addr in (0x37400000..0x3b400000).step_by(P) {
+        assert!(!frames.maps_ram(addr, 0x1c0000));
+      }
+      for addr in (0x1c0000..0x37400000).step_by(P).filter(|&a| a != 0x2eff0000) {
+        assert_eq!(frames.take(), Some(addr));
+      }
+      assert_eq!(frames.take(), None);
+      assert_eq!(frames.stats.free, 0);
+      frames.release(0x1c0000);
+      assert_eq!(frames.take(), Some(0x1c0000));
+    }
+  }
+
+  #[test]
+  fn frame_trial_moves_below_late_holes_and_never_stitches_fragments() {
+    let d = trial_tree(0x3b400000, false, |d| {
+      d.end();
+      d.begin("later");
+      d.cells("reg", &[0x39000001, 1]);
+    });
+    assert_eq!(frame_trial(d, "accepted").unwrap().pool_base, Some(0x35000000));
+    let exact = trial_tree(0x41c0000, true, |_| ());
+    let mut frames = frame_trial(exact, "accepted").unwrap();
+    assert_eq!(frames.pool_base, Some(0x1c0000));
+    assert_eq!(frames.take(), None);
+    frame_trial(trial_tree(0x41bffff, true, |_| ()), "pool-no-fit");
+    let mut d = trial_tree(0x8000000, false, |_| ());
+    d.reserve(0x4000000, 1);
+    frame_trial(d, "pool-no-fit");
+    let mut d = trial_tree(0x8000000, true, |_| ());
+    d.reserve(0x80000, 1);
+    frame_trial(d, "image-overlap");
+  }
+
+  #[test]
+  fn frame_trial_never_overlaps_a_straddling_blob_or_late_initrd() {
+    let mut d = trial_tree(0x10000000, true, |_| ());
+    d.begin("chosen");
+    d.cells("linux,initrd-start", &[0xe000000]);
+    d.cells("linux,initrd-end", &[0xe000001]);
+    d.end();
+    let bytes = d.finish();
+    let mut trace = Trace::default();
+    let frames = crate::physical::build::<true>(&bytes, 0xc00fff8, 0x1c0000, 1 << 32, &mut trace).unwrap();
+    assert_eq!(frames.pool_base, Some(0x8000000));
+    assert_eq!(frames.stats.reserved, 28 + 2 + 1 + 1024);
+    for page in [0xc000000, 0xc010000, 0xe000000] { assert!(!frames.maps_ram(page, 0x1c0000)); }
+  }
+
+  #[test]
+  fn frame_trial_rejects_unsupported_contracts_before_publication() {
+    for key in ["no-map", "alignment", "alloc-ranges", "size", "phandle", "linux,phandle",
+                "compatible", "reusable", "linux,cma-default", "vendor,extra"] {
+      frame_trial(trial_tree(0x8000000, false, |d| d.cells(key, &[64])), "pool-contract");
+    }
+    for key in ["size", "compatible", "reusable", "linux,cma-default", "phandle"] {
+      let mut d = trial_tree(0x8000000, false, |_| ());
+      let pos = d.names.windows(key.len()+1).position(|s| s == format!("{key}\0").as_bytes()).unwrap();
+      d.names[pos] = b'x';
+      frame_trial(d, "pool-contract");
+    }
+    for (key, value) in [("alignment", 65536), ("size", 0x4000000), ("linux,phandle", 64)] {
+      frame_trial(trial_tree(0x8000000, false, |d| d.cells(key, &[value])), "pool-contract");
+    }
+    frame_trial(trial_tree(0x8000000, false, |d| d.cells("alloc-ranges", &[0, 0x8000000])), "pool-contract");
+    frame_trial(trial_tree(0x8000000, false, |d| d.prop("status", b"disabled\0")), "pool-missing");
+    frame_trial(trial_tree(0x8000000, false, |d| d.cells("reg", &[0x7000000, 1])), "pool-missing");
+    frame_trial(trial_tree(0x8000000, false, |d| {
+      d.end(); d.begin("other"); d.cells("size", &[65536]);
+    }), "pool-contract");
+    for (key, cells, reason) in [
+      ("memory-region", &[1, 64][..], "pool-binding"), ("memory-region", &[0], "pool-binding"),
+      ("phandle", &[64], "pool-owner"), ("linux,phandle", &[64], "pool-owner"),
+      ("memory-region", &[8], "accepted"),
+    ] {
+      let mut d = trial_tree(0x8000000, false, |_| ());
+      d.begin("late"); d.cells(key, cells); d.end();
+      frame_trial(d, reason);
+    }
+    frame_trial(trial_tree(0, false, |_| ()), "range");
+  }
+
+  #[test]
+  fn frame_trial_full_window_scan_budget_and_recovery() {
+    let bad = trial_tree(0x4000000, true, |_| ());
+    let start = std::time::Instant::now();
+    for _ in 0..64 { frame_trial(bad.clone(), "pool-no-fit"); }
+    assert!(start.elapsed() < std::time::Duration::from_secs(2));
+    frame_trial(trial_tree(0x8000000, true, |_| ()), "accepted");
   }
 
   fn before_ram() -> Dtb {

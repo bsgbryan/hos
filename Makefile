@@ -90,7 +90,7 @@ nm: kernel
 host := unit register_io descriptors status controls checkpoint
 boots := test_exceptions test_timers test_scheduler test_memory test_smp test_channels test_io test_block test_fs test_ecs test_sim
 .PHONY: test test_tools test_unit test_diagnostics test_boot $(boots) $(host)
-test: test_tools test_unit test_diagnostics test_boot test_handoff test_uart_trial $(boots) test_entry test_graphics test_adventure test_explorer test_workshop test_desktop
+test: test_tools test_unit test_diagnostics test_boot test_handoff test_frame_trial test_uart_trial $(boots) test_entry test_graphics test_adventure test_explorer test_workshop test_desktop
 
 .PHONY: test_uart_trial
 test_uart_trial: scenario := uart_trial
@@ -114,6 +114,16 @@ test_handoff:
 	fdtput -t x $(out)/memory.dtb /reserved-memory/linux,cma phandle 7
 	fdtput -t x -p $(out)/memory.dtb /consumer memory-region 7
 	$(boot) $(out)/kernel8.img handoff_pool
+
+.PHONY: test_frame_trial
+test_frame_trial: scenario := frame_trial
+test_frame_trial:
+	$(build) --target-dir $(out) --features frame_trial
+	$(image) $(out)/$(elf) $(out)/kernel8.img
+	$(boot) $(out)/kernel8.img frame_trial
+	$(boot) $(out)/kernel8.img frame_consumer
+	$(boot) $(out)/kernel8.img frame_fragmented
+	$(boot) $(out)/kernel8.img frame_tags
 
 .PHONY: test_entry
 test_entry: test_boot test_exceptions

@@ -20,7 +20,8 @@ compile_error!("Adventure requires exclusive simulation and SD access; disable s
     feature = "scheduler_test", feature = "io_test")))]
 compile_error!("Explorer requires exclusive console and storage access; disable simulation and conflicting test images.");
 
-#[cfg(all(any(feature = "handoff", feature = "uart_trial"), any(
+#[cfg(all(any(feature = "handoff", feature = "uart_trial", feature = "frame_trial"), any(
+    all(feature = "frame_trial", any(feature = "handoff", feature = "uart_trial")),
     all(feature = "handoff", feature = "uart_trial"), feature = "simulation", feature = "explorer", feature = "sim_test",
     feature = "fs_test", feature = "block_test", feature = "scheduler_test", feature = "io_test",
     feature = "ecs_test", feature = "channel_test", feature = "exception_test", feature = "timer_test",

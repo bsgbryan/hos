@@ -82,6 +82,57 @@ pub fn alloc_frame() -> Option<Frame> { with_frames(Frames::take).map(Frame) }
 /// Snapshot of the shared frame allocator after memory initialization.
 pub fn frame_stats() -> FrameStats { with_frames(|frames| frames.stats) }
 
+#[cfg(feature = "frame_trial")]
+pub(crate) fn test_frame(firmware: usize, stage: &str) {
+  use crate::common::BootMapping::{Ram, Unmapped};
+  let before = frame_stats();
+  let (pool, blob_end) = with_frames(|frames| (frames.pool_base, frames.blob_end));
+  let Some(base) = pool else {
+    assert_eq!(before, FrameStats::default());
+    assert!(alloc_frame().is_none());
+    crate::info!("Frame trial: rejected {} | no writes", stage);
+    return;
+  };
+  let end = base + fdt::POOL_BYTES;
+  assert_eq!(stage, "accepted");
+  assert_eq!(before.free, before.capacity);
+  assert!(before.reserved >= fdt::POOL_BYTES / FRAME_SIZE);
+  crate::info!("Frame trial: pool={:#x}..{:#x} kernel-end={:#x} fdt={:#x}", base, end, kernel_end(), firmware);
+  Local.with_masked(|| {
+    for page in (firmware / FRAME_SIZE * FRAME_SIZE..blob_end).step_by(FRAME_SIZE) {
+      mmu::verify_translation(page, Unmapped).unwrap();
+    }
+    for page in (base..end).step_by(FRAME_SIZE) {
+      mmu::verify_translation(page, Unmapped).unwrap();
+    }
+  });
+  let Some(frame) = alloc_frame() else {
+    assert_eq!(before.free, 0);
+    crate::info!("Frame trial: exhausted | no writes");
+    return;
+  };
+  let addr = frame.address();
+  assert!(addr >= kernel_end() && addr.is_multiple_of(FRAME_SIZE) && !(base..end).contains(&addr));
+  assert_eq!(frame_stats(), FrameStats { free: before.free - 1, current: 1, peak: 1, ..before });
+  Local.with_masked(|| mmu::verify_translation(addr, Ram)).unwrap();
+  let first = addr as *mut u64;
+  let last = (addr + FRAME_SIZE - 8) as *mut u64;
+  // SAFETY: the live lease exclusively owns both aligned words in one
+  // verified writable identity mapping. Never touch them after drop.
+  unsafe {
+    first.write_volatile(0x0123_4567_89ab_cdef);
+    last.write_volatile(0xfedc_ba98_7654_3210);
+    assert_eq!(first.read_volatile(), 0x0123_4567_89ab_cdef);
+    assert_eq!(last.read_volatile(), 0xfedc_ba98_7654_3210);
+  }
+  drop(frame);
+  let restored = FrameStats { peak: 1, ..before };
+  assert_eq!(frame_stats(), restored);
+  assert_eq!(alloc_frame().unwrap().address(), addr);
+  assert_eq!(frame_stats(), restored);
+  crate::info!("Frame trial: verified frame={:#x} pool-unmapped write read release reuse", addr);
+}
+
 #[cfg(feature = "memory_test")]
 pub(crate) fn test_memory(firmware: usize) {
   use crate::common::BootMapping::{Ram, Unmapped};

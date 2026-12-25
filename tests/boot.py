@@ -43,8 +43,13 @@ board, mmio = {
     'raspi3b': (b'3', b'0x3f000000 - 0x4000ffff'),
     'raspi4b': (b'4', b'0xfe000000 - 0xff84ffff'),
 }[machine]
-if mode in ('normal', 'uart_trial') or mode.startswith('handoff'):
+trial = mode.startswith('frame_')
+if mode in ('normal', 'uart_trial') or mode.startswith('handoff') or trial:
     raw = Path(image).read_bytes()
+    if (b'Frame trial:' in raw) != trial:
+        raise RuntimeError('wrong frame trial selection')
+    if trial and len(raw) > 136840 + 65536:
+        raise RuntimeError('frame trial exceeds one additional 64 KiB granule')
     if (b'HOS trial: U1 ready' in raw) != (mode == 'uart_trial'):
         raise RuntimeError('wrong UART trial selection')
     for marker in (b'Handoff result:', b'unplaced-reservation', b'Survey: '):
@@ -58,6 +63,21 @@ boot_args = {
     'fallback': ['-append', 'unsupported-tag'],
 }.get({'handoff': 'memory', 'handoff_pool': 'memory', 'handoff_bad': 'fallback'}.get(mode, mode), [])
 media = tempfile.TemporaryDirectory()
+if trial and mode != 'frame_tags':
+    dtb = Path(media.name) / 'trial.dtb'
+    subprocess.run(['dtc', '-I', 'dts', '-O', 'dtb', '-o', dtb, 'tests/memory.dts'], check=True, timeout=5)
+    pool = '/reserved-memory/linux,cma'
+    for kind, node, key, *values in [
+        ('x', pool, 'size', '0', '4000000'), ('s', pool, 'compatible', 'shared-dma-pool'),
+        ('x', pool, 'phandle', '40'), ('x', pool, 'reusable'), ('x', pool, 'linux,cma-default'),
+    ]:
+        subprocess.run(['fdtput', '-p', '-t', kind, dtb, node, key, *values], check=True, timeout=5)
+    if mode == 'frame_consumer':
+        subprocess.run(['fdtput', '-p', '-t', 'x', dtb, '/early', 'memory-region', '40'], check=True, timeout=5)
+    if mode == 'frame_fragmented':
+        holes = [cell for i in range(1, 16) for cell in ('0', f'{(i << 26) - 1:x}', '0', '1')]
+        subprocess.run(['fdtput', '-p', '-t', 'x', dtb, '/reserved-memory/holes', 'reg', *holes], check=True, timeout=5)
+    boot_args = ['-dtb', str(dtb)]
 disk = Path(media.name) / 'test.img'
 sectors = 1 << (23 if mode == 'sdhc' else 16)
 marker = sectors.to_bytes(8, 'little') + b'HOS disposable SD fixture'.ljust(504, b'\xa5')
@@ -106,9 +126,11 @@ with tempfile.TemporaryDirectory() as trace_dir, subprocess.Popen(
             expect(rb'Handoff result: unplaced-reservation cursor=[1-9][0-9]* omitted=0')
         source = {'memory': b'FDT', 'handoff': b'FDT', 'fallback': b'none', 'handoff_bad': b'none',
                   'handoff_pool': b'none'}.get(mode, b'ATAG')
+        if trial:
+            source = b'FDT' if mode == 'frame_trial' else b'none'
         counts = expect(b'Memory: ' + source + rb' \| (\d+) free, (\d+) reserved \(64 KiB frames\) \| guard verified')
         free, reserved = map(int, counts.groups())
-        if mode in ('fallback', 'handoff_bad', 'handoff_pool'):
+        if mode in ('fallback', 'handoff_bad', 'handoff_pool') or (trial and mode != 'frame_trial'):
             if free or reserved:
                 raise RuntimeError('Partial memory inventory published')
         elif not free or reserved < 8 or (mode not in ('memory', 'handoff') and free + reserved != 15360):
@@ -122,6 +144,17 @@ with tempfile.TemporaryDirectory() as trace_dir, subprocess.Popen(
         expect(rb'Architectural timer resolution: [1-9][0-9]* ns')
         expect(b'1: BCM PL011 UART')
         expect(b'2: BCM GPIO')
+        if mode == 'frame_trial':
+            record = expect(rb'Frame trial: pool=0x38000000\.\.0x3c000000 kernel-end=(0x[0-9a-f]+) fdt=(0x[0-9a-f]+)')
+            end, blob = (int(value, 16) for value in record.groups())
+            # Two frames touched by the fixed reservation; QEMU places a small aligned tree.
+            if reserved != end // 65536 + 1024 + 2 + int(blob < 0x3c000000):
+                raise RuntimeError(f'wrong trial exclusions: {reserved}, end={end:#x}, blob={blob:#x}')
+            expect(f'Frame trial: verified frame={end:#x} pool-unmapped write read release reuse'.encode())
+        elif trial:
+            reason = {'frame_consumer': b'pool-binding', 'frame_fragmented': b'pool-no-fit',
+                      'frame_tags': b'trial-needs-fdt'}[mode]
+            expect(b'Frame trial: rejected ' + reason + rb' \| no writes')
         if mode == 'uart_trial':
             expect(b'HOS trial: U1 ready 128\n')
             for part in [b'\r', bytes(range(1, 64)), bytes(range(64, 127)), b'\xff']:
@@ -141,7 +174,7 @@ with tempfile.TemporaryDirectory() as trace_dir, subprocess.Popen(
             vm.stdin.flush()
             if pending or select.select([vm.stdout], [], [], 0.05)[0]:
                 raise RuntimeError('unexpected output after one-shot trial')
-        elif mode in ('normal', 'handoff', 'handoff_bad', 'handoff_pool', 'handoff_tags'):
+        elif trial or mode in ('normal', 'handoff', 'handoff_bad', 'handoff_pool', 'handoff_tags'):
             # Guest counter time, not a wall-clock performance benchmark.
             expect(rb'\[ +0\.[0-9]+\] HOS ready: UART echo\n')
             if vm.stdin is None or vm.stdout is None:

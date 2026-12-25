@@ -92,7 +92,7 @@ See the [UART design notes](https://github.com/bsgbryan/hos/wiki/Asynchronous-UA
 
 The Mac received 64 bytes of a 128-byte echo before its deadline. Did the Pi receive all 128? The [physical evidence](CONTINUITY.md#physical-pi-3b-boot) cannot answer that. Another puzzle comes first: how did a kernel with working stacks find zero allocatable frames?
 
-**Two opt-in builds:** `handoff` gives a boot report followed by ordinary echo. `uart_trial` measures a single exchange. Neither belongs in the default kernel. Use isolated build directories, distinct image names, manifest modes and banners, never an in-place firmware edit. Reject conflicting image features. No heap, disk writes, periodic tick, arbitrary address reads or new Legion dependency.
+**Opt-in builds:** `handoff` reports the firmware map, `frame_trial` checks one lease, `frame_stress` extends that check to allocator exhaustion, and `uart_trial` measures a single exchange. None belongs in the default kernel. Use isolated build directories, distinct image names, manifest modes and banners, never an in-place firmware edit. Reject conflicting image features. No heap, disk writes, periodic tick, arbitrary address reads or new Legion dependency.
 
 ### First checkpoint: where did memory discovery stop?
 
@@ -128,6 +128,14 @@ After complete validation, subtract the kernel prefix, firmware blob, initrd and
 Before publication, reconcile the original RAM bitmap population against reserved plus allocatable frames and check that no pool bit survived. After installing the MMU, the [boot-core probe](src/memory.rs) checks read and write translations for every frame covering the firmware tree and pool (unmapped), then for one exclusively leased frame (identity-mapped writable RAM). It writes distinct volatile 64-bit patterns at offsets 0 and 65,528, reads both back, drops the lease and checks that the allocator returns the same address and restores counts. No accesses through the old lease after release. This tests CPU-visible memory, not cache eviction, DMA coherence or every RAM cell. A rejected map or exact fit with no free frame skips the writes; a failed invariant stops the kernel.
 
 `make test_frame_trial BSP=rpi3` or `BSP=rpi4` checks the synthetic placement, exact accounting, consumer rejection, fragmented map, legacy tags, and subsequent echo. Host checks include both node orders, a straddling blob, late initrd, exact fit, depletion and recovery. Budget: 64 failed full 4 GiB window scans under two seconds on the development host and raw trial kernel at most 65,536 bytes over the 136,840-byte reference. No timing claim about physical RAM.
+
+#### What survives when every other lease is dropped?
+
+`frame_stress` includes the one-frame trial. Only after that succeeds, core 0 holds all available leases in private static slots (16,384 × 16 bytes plus the boot lock). The allocator cannot supply its own test storage. Outside 2–16,384 free frames skip this extra pass, never test a smaller prefix. A rejected map never enters it. This is bounded boot work before dispatch, not an interrupt handler or scheduled workload.
+
+Require ascending distinct frame addresses, then one failed allocation. Check live writable translations and write address-dependent complementary words at offsets 0 and 65,528. Read them back, release even-numbered **leases** starting with index zero, and remember their addresses only. Refill those holes in order with inverted patterns. Require another failed allocation, read both populations in reverse order and drop every lease. Verify exact counts at each transition. Two failures are intentional; a mismatch stops boot. The `ns` field measures this pass with the guest counter, excluding the initial trial and progress lines. No cache maintenance, DMA, full-byte coverage or concurrent allocation is implied.
+
+Host budget: eight cycles at each of 2, 3, 63, 64, 65, 14,116 and 16,384 leases in under two seconds. Keep the existing raw trial size ceiling and ten-second QEMU boot deadline. Compare `make test_frame_stress` with `make test_frame_trial` on the same board; the larger static footprint can change the free count.
 
 ### Second checkpoint: which side stopped moving?
 

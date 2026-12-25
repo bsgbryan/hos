@@ -90,7 +90,7 @@ nm: kernel
 host := unit register_io descriptors status controls checkpoint
 boots := test_exceptions test_timers test_scheduler test_memory test_smp test_channels test_io test_block test_fs test_ecs test_sim
 .PHONY: test test_tools test_unit test_diagnostics test_boot $(boots) $(host)
-test: test_tools test_unit test_diagnostics test_boot test_handoff test_frame_trial test_uart_trial $(boots) test_entry test_graphics test_adventure test_explorer test_workshop test_desktop
+test: test_tools test_unit test_diagnostics test_boot test_handoff test_frame_trial test_frame_stress test_uart_trial $(boots) test_entry test_graphics test_adventure test_explorer test_workshop test_desktop
 
 .PHONY: test_uart_trial
 test_uart_trial: scenario := uart_trial
@@ -125,16 +125,25 @@ test_frame_trial:
 	$(boot) $(out)/kernel8.img frame_fragmented
 	$(boot) $(out)/kernel8.img frame_tags
 
+.PHONY: test_frame_stress
+test_frame_stress: scenario := frame_stress
+test_frame_stress: flags += -C opt-level=s
+test_frame_stress:
+	$(build) --target-dir $(out) --no-default-features --features frame_stress
+	$(image) $(out)/$(elf) $(out)/kernel8.img
+	$(boot) $(out)/kernel8.img frame_stress
+	$(boot) $(out)/kernel8.img frame_stress_bad
+
 .PHONY: test_entry
 test_entry: test_boot test_exceptions
 	python3 tests/boot_entry.py $(BSP) $(QEMU_BINARY)
 
-.PHONY: prepare_firmware sd_image sd_handoff sd_uart_trial sd_frame_trial test_sd_image test_sd_boot test_sd_diagnostics
+.PHONY: prepare_firmware sd_image sd_handoff sd_uart_trial sd_frame_trial sd_frame_stress test_sd_image test_sd_boot test_sd_diagnostics
 .PHONY: check_sd_board
 check_sd_board:
 	@test "$(BSP)" = rpi3 || { echo 'SD development image requires BSP=rpi3 (3B+ only)' >&2; exit 1; }
 
-prepare_firmware sd_image sd_handoff sd_uart_trial sd_frame_trial: check_sd_board
+prepare_firmware sd_image sd_handoff sd_uart_trial sd_frame_trial sd_frame_stress: check_sd_board
 	python3 -B tools/sd_image.py $@
 
 test_sd_boot test_sd_diagnostics: check_sd_board

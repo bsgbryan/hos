@@ -14,7 +14,7 @@ edition = "2024"
 # also references the root package's other image switches.
 [workspace.lints.rust]
 unexpected_cfgs = { level = "deny", check-cfg = [
-    'cfg(feature, values("adventure", "block_test", "channel_test", "desktop", "ecs_test", "exception_test", "explorer", "fs_test", "graphics", "handoff", "frame_trial", "io_test", "memory_test", "scheduler_test", "sim_test", "simulation", "smp_test", "timer_test", "uart_trial"))',
+    'cfg(feature, values("adventure", "block_test", "channel_test", "desktop", "ecs_test", "exception_test", "explorer", "fs_test", "graphics", "handoff", "frame_trial", "frame_stress", "io_test", "memory_test", "scheduler_test", "sim_test", "simulation", "smp_test", "timer_test", "uart_trial"))',
 ] }
 
 [package]
@@ -37,6 +37,7 @@ scheduler_test = []
 memory_test = []
 handoff = []
 frame_trial = []
+frame_stress = ["frame_trial"]
 uart_trial = []
 smp_test = []
 channel_test = []

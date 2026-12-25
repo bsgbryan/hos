@@ -96,6 +96,67 @@ impl Frames {
   }
 }
 
+#[cfg(any(test, feature = "frame_stress"))]
+pub(crate) const STRESS_LIMIT: usize = 16384;
+
+// Keep ownership until each deliberate drop. A vacant slot remembers the
+// address that must be returned, never a pointer that can be dereferenced.
+#[cfg(any(test, feature = "frame_stress"))]
+pub(crate) enum Slot<T> {
+  Hole(usize),
+  Held(T),
+}
+
+#[cfg(any(test, feature = "frame_stress"))]
+pub(crate) fn stress<T>(
+  slots: &mut [Slot<T>],
+  mut take: impl FnMut() -> Option<T>,
+  address: impl Fn(&T) -> usize,
+  mut sample: impl FnMut(&T, bool, bool),
+  stats: impl Fn() -> FrameStats,
+) {
+  use Slot::*;
+  let n = slots.len();
+  let before = stats();
+  assert!((2..=STRESS_LIMIT).contains(&n) && before.capacity == n && before.free == n);
+  let mut previous = 0;
+  for slot in slots.iter_mut() {
+    let frame = take().unwrap();
+    let addr = address(&frame);
+    assert!(addr > previous && addr.is_multiple_of(FRAME_SIZE));
+    previous = addr;
+    *slot = Held(frame);
+  }
+  let full = FrameStats { free: 0, current: n, peak: n, failures: before.failures + 1, ..before };
+  assert!(take().is_none());
+  assert_eq!(stats(), full);
+  for slot in slots.iter() {
+    let Held(frame) = slot else { unreachable!() };
+    sample(frame, true, false);
+  }
+  for (i, slot) in slots.iter_mut().enumerate() {
+    let Held(frame) = slot else { unreachable!() };
+    sample(frame, false, false);
+    if i % 2 == 0 { *slot = Hole(address(frame)); }
+  }
+  assert_eq!(stats(), FrameStats { free: n.div_ceil(2), current: n / 2, ..full });
+  for slot in slots.iter_mut().step_by(2) {
+    let Hole(expected) = *slot else { unreachable!() };
+    let frame = take().unwrap();
+    assert_eq!(address(&frame), expected);
+    sample(&frame, true, true);
+    *slot = Held(frame);
+  }
+  assert!(take().is_none());
+  assert_eq!(stats(), FrameStats { failures: full.failures + 1, ..full });
+  for (i, slot) in slots.iter_mut().enumerate().rev() {
+    let Held(frame) = slot else { unreachable!() };
+    sample(frame, false, i % 2 == 0);
+    *slot = Hole(0);
+  }
+  assert_eq!(stats(), FrameStats { peak: n, failures: full.failures + 1, ..before });
+}
+
 fn atags(mut bytes: &[u8], trace: &mut fdt::Trace, mut region: impl FnMut(usize, usize, bool) -> Option<()>) -> Option<()> {
   fn word(bytes: &[u8]) -> Option<usize> { Some(u32::from_le_bytes(*bytes.first_chunk()?) as usize) }
   #[cfg(any(test, feature = "handoff"))]
@@ -298,6 +359,34 @@ mod tests {
     for page in [63, 64, 75] { assert_eq!(frames.take(), Some(page * P)); }
     assert_eq!(frames.take(), None);
     assert_eq!(frames.stats.failures, 2);
+  }
+
+  #[test]
+  fn stress_fragmentation_order_and_recovery_across_bitmap_words() {
+    use std::cell::RefCell;
+    struct Lease<'a>(usize, &'a RefCell<Frames>);
+    impl Drop for Lease<'_> {
+      fn drop(&mut self) { self.1.borrow_mut().release(self.0); }
+    }
+    let start = std::time::Instant::now();
+    for n in [2, 3, 63, 64, 65, 14116, STRESS_LIMIT] {
+      let bytes = tags(&[(MEM, (n + 3) * P, 0), (INITRD, 2 * P, P)]);
+      let frames = RefCell::new(discover(&bytes, 0x100, 2 * P, usize::MAX).unwrap());
+      let mut slots: Vec<_> = (0..n).map(|_| Slot::Hole(0)).collect();
+      for pass in 1..=8 {
+        let mut words = vec![None; n];
+        stress(&mut slots, || frames.borrow_mut().take().map(|a| Lease(a, &frames)), |f| f.0,
+          |f, write, refill| {
+            let index = f.0 / P - 3;
+            if write { words[index] = Some(refill); }
+            else { assert_eq!(words[index], Some(refill)); }
+          }, || frames.borrow().stats);
+        assert!(words.iter().enumerate().all(|(i, value)| *value == Some(i % 2 == 0)));
+        assert_eq!(frames.borrow().stats.failures, 2 * pass);
+        assert!(slots.iter().all(|s| matches!(s, Slot::Hole(0))));
+      }
+    }
+    assert!(start.elapsed() < std::time::Duration::from_secs(2));
   }
 
   #[test]

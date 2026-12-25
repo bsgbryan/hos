@@ -25,7 +25,7 @@ PINS = {
 }
 CONFIG = b'arm_64bit=1\nkernel=kernel8.img\nenable_uart=1\ninit_uart_clock=48000000\ndtoverlay=disable-bt\n'
 MODES = {'sd_image': 'echo', 'sd_handoff': 'handoff', 'sd_uart_trial': 'uart_trial',
-         'sd_frame_trial': 'frame_trial'}
+         'sd_frame_trial': 'frame_trial', 'sd_frame_stress': 'frame_stress'}
 
 
 def destination(mode):
@@ -162,6 +162,8 @@ def build_kernel(tmp, mode='echo'):
     # Separate Cargo artifacts prevent a stale Pi 4 or graphical kernel being picked up.
     target = 'aarch64-unknown-none-softfloat'
     flags = '-C target-cpu=cortex-a53 -D warnings -D missing_docs'
+    if mode == 'frame_stress':
+        flags += ' -C opt-level=s'
     subprocess.run(['cargo', 'build', '--offline', '--locked', '--release', '-p', 'hos', '--bin', 'kernel',
                     '--target', target, '--target-dir', tmp, '--no-default-features', '--features', features],
                    check=True, env={**os.environ, 'RUSTFLAGS': flags}, timeout=180)
@@ -175,8 +177,9 @@ def publish(out, files, kernel, mode='echo'):
     if mode not in MODES.values():
         raise ValueError('unknown Pi 3B+ mode')
     for variant, marker in [('handoff', b'Handoff result:'), ('uart_trial', b'HOS trial: U1 ready'),
-                                ('frame_trial', b'Frame trial:')]:
-        if (marker in kernel) != (variant == mode):
+                            ('frame_trial', b'Frame trial:'), ('frame_stress', b'Frame stress:')]:
+        expected = variant == mode or (variant == 'frame_trial' and mode == 'frame_stress')
+        if (marker in kernel) != expected:
             raise ValueError('kernel does not match selected image mode')
     filename = 'hos-rpi3.img' if mode == 'echo' else f'hos-rpi3-{mode}.img'
     image = disk(files, kernel)

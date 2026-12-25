@@ -90,7 +90,13 @@ The prediction matched: 27 low frames + one tree frame + 1,024 pool frames = 1,0
 | 2 | 78.840937 | 92.434 | 93.370 | fb 00 00 |
 | 3 | 78.756562 | 92.355 | 93.291 | 96 f8 00 |
 
-The timestamps are kernel-relative, not electrical power-on times. Three matching trials do not establish long-term reliability or explain the tails. Next: a separate opt-in allocator stress experiment, not promotion into ordinary boot.
+The timestamps are kernel-relative, not electrical power-on times. Three matching trials do not establish long-term reliability or explain the tails. The stress experiment below is separate; ordinary boot still rejects the unplaced pool.
+
+### Exhaustion and refill · after `13772e7`, 2026-12-24
+
+`frame_stress` extends the [one-frame test](ARCHITECTURE.md#what-survives-when-every-other-lease-is-dropped). On macOS, nightly `c656540d6`, QEMU 10.0.0, sequential `make test` restored 14,301 frames on Pi 3 (81,531,008 guest ns) and 14,302 on Pi 4 (83,813,008 guest ns) with synthetic trees. Both rejected a consumer without writes. Single emulated observations, not board timings. `make test_sd_boot` and `make test_sd_diagnostics` passed for the extracted Pi 3 kernels.
+
+The initial Pi 3 raw kernel exceeded the 202,376-byte budget at 210,672 bytes. Stress-only `-C opt-level=s` brought it to 145,132; 262,152 bytes of slots and boot lock are in BSS. Matching the SD build’s `--no-default-features` also eliminated a 45-byte difference. Tested kernel SHA-256 `dd647ab3b95879ea7633cd2035cb73ade620721663df232a57951258226ee6ab`, `hos-rpi3-frame_stress.img` SHA-256 `2dd03e8d1e2f512ef26e92f6f06d0816024196f6089c75522ba0fbd84394b752`. With `__kernel_end = 0x200000` and the previous map, predict 14,111 free, 1,057 reserved, 7,056 refilled, two intentional failures and all 14,111 restored. Next: receive-only physical boot. The stress image automatically writes endpoint patterns to every leased frame. No physical stress result yet.
 
 ## Before moving the checkpoint
 

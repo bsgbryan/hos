@@ -131,6 +131,47 @@ pub(crate) fn test_frame(firmware: usize, stage: &str) {
   assert_eq!(alloc_frame().unwrap().address(), addr);
   assert_eq!(frame_stats(), restored);
   crate::info!("Frame trial: verified frame={:#x} pool-unmapped write read release reuse", addr);
+  #[cfg(feature = "frame_stress")]
+  stress_frames(base..end, firmware..blob_end);
+}
+
+#[cfg(feature = "frame_stress")]
+fn stress_frames(pool: core::ops::Range<usize>, blob: core::ops::Range<usize>) {
+  use crate::synchronization::BootLock;
+  use physical::{Slot, STRESS_LIMIT};
+  // Boot core only, never touched by interrupts. Keep the lease array off
+  // the stack and outside the very allocator we are about to exhaust.
+  static SLOTS: BootLock<[Slot<Frame>; STRESS_LIMIT]> = BootLock::new([const { Slot::Hole(0) }; STRESS_LIMIT]);
+  let n = frame_stats().capacity;
+  if !(2..=STRESS_LIMIT).contains(&n) {
+    crate::info!("Frame stress: skipped capacity={}", n);
+    return;
+  }
+  crate::info!("Frame stress: begin frames={}", n);
+  let start = crate::time::time_manager().uptime();
+  SLOTS.lock(|slots| physical::stress(&mut slots[..n], alloc_frame, Frame::address,
+    |frame, write, refill| {
+      let addr = frame.address();
+      assert!(addr >= kernel_end() && addr + FRAME_SIZE <= RAM_LIMIT && !pool.contains(&addr));
+      assert!(addr + FRAME_SIZE <= blob.start || addr >= blob.end);
+      if write {
+        Local.with_masked(|| mmu::verify_translation(addr, crate::common::BootMapping::Ram)).unwrap();
+      }
+      let tag = addr as u64 ^ if refill { 0x5a5a_5a5a_5a5a_5a5a } else { 0xa5a5_a5a5_a5a5_a5a5 };
+      for (offset, value) in [(0, tag), (FRAME_SIZE - 8, !tag)] {
+        let ptr = (addr + offset) as *mut u64;
+        // SAFETY: each live lease owns a distinct aligned, identity-mapped
+        // frame. Each read follows a write during that same lease.
+        unsafe {
+          if write { ptr.write_volatile(value); }
+          else { assert_eq!(ptr.read_volatile(), value); }
+        }
+      }
+    }, frame_stats));
+  let elapsed = crate::time::time_manager().uptime() - start;
+  let stats = frame_stats();
+  crate::info!("Frame stress: restored={} refilled={} peak={} failures={} ns={}",
+    stats.free, n.div_ceil(2), stats.peak, stats.failures, elapsed.as_nanos());
 }
 
 #[cfg(feature = "memory_test")]

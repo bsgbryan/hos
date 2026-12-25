@@ -44,8 +44,12 @@ board, mmio = {
     'raspi4b': (b'4', b'0xfe000000 - 0xff84ffff'),
 }[machine]
 trial = mode.startswith('frame_')
+stress = mode.startswith('frame_stress')
+placed = mode in ('frame_trial', 'frame_stress')
 if mode in ('normal', 'uart_trial') or mode.startswith('handoff') or trial:
     raw = Path(image).read_bytes()
+    if (b'Frame stress:' in raw) != stress:
+        raise RuntimeError('wrong stress selection')
     if (b'Frame trial:' in raw) != trial:
         raise RuntimeError('wrong frame trial selection')
     if trial and len(raw) > 136840 + 65536:
@@ -72,7 +76,7 @@ if trial and mode != 'frame_tags':
         ('x', pool, 'phandle', '40'), ('x', pool, 'reusable'), ('x', pool, 'linux,cma-default'),
     ]:
         subprocess.run(['fdtput', '-p', '-t', kind, dtb, node, key, *values], check=True, timeout=5)
-    if mode == 'frame_consumer':
+    if mode in ('frame_consumer', 'frame_stress_bad'):
         subprocess.run(['fdtput', '-p', '-t', 'x', dtb, '/early', 'memory-region', '40'], check=True, timeout=5)
     if mode == 'frame_fragmented':
         holes = [cell for i in range(1, 16) for cell in ('0', f'{(i << 26) - 1:x}', '0', '1')]
@@ -127,10 +131,10 @@ with tempfile.TemporaryDirectory() as trace_dir, subprocess.Popen(
         source = {'memory': b'FDT', 'handoff': b'FDT', 'fallback': b'none', 'handoff_bad': b'none',
                   'handoff_pool': b'none'}.get(mode, b'ATAG')
         if trial:
-            source = b'FDT' if mode == 'frame_trial' else b'none'
+            source = b'FDT' if placed else b'none'
         counts = expect(b'Memory: ' + source + rb' \| (\d+) free, (\d+) reserved \(64 KiB frames\) \| guard verified')
         free, reserved = map(int, counts.groups())
-        if mode in ('fallback', 'handoff_bad', 'handoff_pool') or (trial and mode != 'frame_trial'):
+        if mode in ('fallback', 'handoff_bad', 'handoff_pool') or (trial and not placed):
             if free or reserved:
                 raise RuntimeError('Partial memory inventory published')
         elif not free or reserved < 8 or (mode not in ('memory', 'handoff') and free + reserved != 15360):
@@ -144,15 +148,20 @@ with tempfile.TemporaryDirectory() as trace_dir, subprocess.Popen(
         expect(rb'Architectural timer resolution: [1-9][0-9]* ns')
         expect(b'1: BCM PL011 UART')
         expect(b'2: BCM GPIO')
-        if mode == 'frame_trial':
+        if placed:
             record = expect(rb'Frame trial: pool=0x38000000\.\.0x3c000000 kernel-end=(0x[0-9a-f]+) fdt=(0x[0-9a-f]+)')
             end, blob = (int(value, 16) for value in record.groups())
             # Two frames touched by the fixed reservation; QEMU places a small aligned tree.
             if reserved != end // 65536 + 1024 + 2 + int(blob < 0x3c000000):
                 raise RuntimeError(f'wrong trial exclusions: {reserved}, end={end:#x}, blob={blob:#x}')
             expect(f'Frame trial: verified frame={end:#x} pool-unmapped write read release reuse'.encode())
+            if stress:
+                expect(f'Frame stress: begin frames={free}\n'.encode())
+                result = expect(f'Frame stress: restored={free} refilled={(free + 1) // 2} peak={free} failures=2 ns='.encode()
+                                + rb'([1-9][0-9]*)\n')
+                print(f'{machine}: {free} frames restored in {int(result.group(1))} guest ns')
         elif trial:
-            reason = {'frame_consumer': b'pool-binding', 'frame_fragmented': b'pool-no-fit',
+            reason = {'frame_stress_bad': b'pool-binding', 'frame_consumer': b'pool-binding', 'frame_fragmented': b'pool-no-fit',
                       'frame_tags': b'trial-needs-fdt'}[mode]
             expect(b'Frame trial: rejected ' + reason + rb' \| no writes')
         if mode == 'uart_trial':

@@ -113,7 +113,7 @@ class BoardSelection(unittest.TestCase):
         modes = ('handoff', 'uart_trial', 'frame_trial')
         for pair in itertools.combinations(modes, 2):
             self.assert_rejected('Physical diagnostics require an exclusive serial image.', 'bsp_rpi3', *pair)
-        for mode in modes:
+        for mode in (*modes, 'frame_stress'):
             for feature in ('memory_test', 'io_test', 'simulation', 'desktop', 'explorer', 'scheduler_test'):
                 self.assert_rejected('Physical diagnostics require an exclusive serial image.',
                                      'bsp_rpi3', mode, feature)
@@ -172,7 +172,7 @@ class BoardSelection(unittest.TestCase):
                                      board, 'desktop', feature)
 
     def test_service_images_have_no_unexpected_diagnostics(self):
-        features = ('handoff', 'uart_trial', 'frame_trial', 'io_test', 'block_test', 'fs_test', 'ecs_test', 'simulation', 'sim_test', 'graphics', 'adventure', 'explorer')
+        features = ('handoff', 'uart_trial', 'frame_trial', 'frame_stress', 'io_test', 'block_test', 'fs_test', 'ecs_test', 'simulation', 'sim_test', 'graphics', 'adventure', 'explorer')
         for board, feature in itertools.product(('bsp_rpi3', 'bsp_rpi4'), features):
             with self.subTest(board=board, feature=feature):
                 result = check_kernel(board, feature)

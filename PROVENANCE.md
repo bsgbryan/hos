@@ -212,3 +212,5 @@ Bryan Maynard operated the Pi 3B+ for the `5db2bcd` stress boot. Ada (ChatGPT) r
 ## Before distributing
 
 Ship the relevant source and runtime notices alongside the raw image, not just in a Git checkout: [MIT](LICENSE-MIT), [Apache-2.0](LICENSE-APACHE), [third-party credits](THIRD_PARTY.md), and [compiler-builtins terms](LICENSES/Rust-compiler-builtins.txt). Preserve the notices in source distributions. Refresh the inventory for any new version, toolchain, bundled firmware, board files, SDK or host tools. No firmware, physical device, third-party chainloader, or commercial bundle was audited. LTO can obscure origins. Do not treat these checks as an exhaustive license scan or as authority to relicense the tree.
+
+At 9907008 Mira (ChatGPT) extended README.md, AGENTS.md and PROVENANCE.md with Bryan Maynard’s runtime vision. Companion wiki Legion-and-HOS.md at cfdbcbf carries the same original clarification. Existing documentation only; no change to licensing, code, pin or hardware evidence.

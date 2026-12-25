@@ -36,6 +36,8 @@ HOS is an experimental gaming operating system built from scratch in Rust. The [
 
 ## A native window into a world
 
+Bryan’s vision: **HOS is a bare-metal runtime for Legion. Frea is a browser runtime for Legion.** Preserve that division without assuming an SDK, hardware support or permission to change the pin.
+
 Bryan wants HOS to host worlds that continue without viewers. Keep participation optional and distinguish presentation fidelity from authoritative state. The proposed [Legion roadmap](https://github.com/bsgbryan/legion/wiki/Build-pipeline) puts the world contract first (29), Frea next (30), HOS application integration at 31 and the island at 32. None changes the current core pin or authorizes an SDK.
 
 Treat Raspberry Pi as the first platform. Keep board registers, interrupt mechanisms, DMA and memory assumptions out of portable contracts. Longer-term interests include x86-64, large memory, NVMe and GPU acceleration. Investigate hardware, firmware rights and measured costs before committing to a backend. SPIR-V is an intermediate representation, not a driver. See [the hardware outlook](https://github.com/bsgbryan/hos/wiki/Legion-and-HOS#beyond-the-first-board).

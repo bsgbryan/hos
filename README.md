@@ -1,5 +1,7 @@
 # Welcome!
 
+**The vision: HOS is a bare-metal runtime for Legion.** Frea is its browser counterpart. The same world should remember a crossing whether a Pi shows it or a browser does. Today HOS uses the pinned Legion core; the default kernel echoes serial input. A full world host remains a goal.
+
 If you’ve ever pressed a key and wondered how a sleeping computer knows you’re there, welcome. We built a little operating system where you can follow the answer all the way from the hardware interrupt to the letter coming back to your terminal.
 
 [Follow one keypress through HOS](ARCHITECTURE.md), or [walk into the village](#play-the-village-desktop) if you’d rather start by playing.

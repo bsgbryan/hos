@@ -96,7 +96,22 @@ The timestamps are kernel-relative, not electrical power-on times. Three matchin
 
 `frame_stress` extends the [one-frame test](ARCHITECTURE.md#what-survives-when-every-other-lease-is-dropped). On macOS, nightly `c656540d6`, QEMU 10.0.0, sequential `make test` restored 14,301 frames on Pi 3 (81,531,008 guest ns) and 14,302 on Pi 4 (83,813,008 guest ns) with synthetic trees. Both rejected a consumer without writes. Single emulated observations, not board timings. `make test_sd_boot` and `make test_sd_diagnostics` passed for the extracted Pi 3 kernels.
 
-The initial Pi 3 raw kernel exceeded the 202,376-byte budget at 210,672 bytes. Stress-only `-C opt-level=s` brought it to 145,132; 262,152 bytes of slots and boot lock are in BSS. Matching the SD build’s `--no-default-features` also eliminated a 45-byte difference. Tested kernel SHA-256 `dd647ab3b95879ea7633cd2035cb73ade620721663df232a57951258226ee6ab`, `hos-rpi3-frame_stress.img` SHA-256 `2dd03e8d1e2f512ef26e92f6f06d0816024196f6089c75522ba0fbd84394b752`. With `__kernel_end = 0x200000` and the previous map, predict 14,111 free, 1,057 reserved, 7,056 refilled, two intentional failures and all 14,111 restored. Next: receive-only physical boot. The stress image automatically writes endpoint patterns to every leased frame. No physical stress result yet.
+The initial Pi 3 raw kernel exceeded the 202,376-byte budget at 210,672 bytes. Stress-only `-C opt-level=s` brought it to 145,132; 262,152 bytes of slots and boot lock are in BSS. Matching the SD build’s `--no-default-features` also eliminated a 45-byte difference. Tested kernel SHA-256 `dd647ab3b95879ea7633cd2035cb73ade620721663df232a57951258226ee6ab`, `hos-rpi3-frame_stress.img` SHA-256 `2dd03e8d1e2f512ef26e92f6f06d0816024196f6089c75522ba0fbd84394b752`. With `__kernel_end = 0x200000` and the previous map, predict 14,111 free, 1,057 reserved, 7,056 refilled, two intentional failures and all 14,111 restored. The stress image automatically writes endpoint patterns to every leased frame.
+
+### Physical frame stress · `5db2bcd`, 2026-12-24
+
+One Pi 3B+ cold boot of the stress disk above. Receive-only UART at 921600 baud: 1,129 bytes, no leading noise, unexplained trailing `fe fa 06 00`. Kernel initialization 90.615156 ms, online mask `0xf`. Selected records:
+
+```text
+[    0.100140] Memory: FDT | 14111 free, 1057 reserved (64 KiB frames) | guard verified
+[    0.105590] Frame trial: pool=0x37400000..0x3b400000 kernel-end=0x200000 fdt=0x2eff7200
+[    0.106631] Frame trial: verified frame=0x200000 pool-unmapped write read release reuse
+[    0.107560] Frame stress: begin frames=14111
+[    0.124973] Frame stress: restored=14111 refilled=7056 peak=14111 failures=2 ns=16893020
+[    0.125804] HOS ready: UART echo
+```
+
+All predicted counts matched. The [stress pass](ARCHITECTURE.md#what-survives-when-every-other-lease-is-dropped) kept 7,055 leases live while refilling 7,056 holes at the expected addresses. Both attempts to allocate past capacity failed as required. Endpoint checks passed and all 14,111 frames (881.9375 MiB) returned to the free set. The 16.893020 ms counter interval includes translation checks, allocation, endpoint accesses and release, not the first trial or serial progress lines. One observation, not a bandwidth benchmark, full RAM sweep, DMA or concurrency test. Next proposed check: repeat this disk before changing the workload or ordinary boot policy.
 
 ## Before moving the checkpoint
 

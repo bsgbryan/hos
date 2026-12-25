@@ -205,6 +205,10 @@ Bryan Maynard requested repeatability checks. Ada (ChatGPT) extended existing `R
 
 Bryan Maynard requested continued allocator stress investigation. Ada (ChatGPT) extends the existing frame trial and its packaging at `13772e7` in `Cargo.toml`, `src/memory.rs`, `src/memory/physical.rs`, `Makefile`, `tests/boot.py`, `tests/bsp_diagnostics.py`, `tools/sd_image.py`, `tests/sd_image_test.py`, `README.md`, `ARCHITECTURE.md`, `CONTINUITY.md` and `PROVENANCE.md`. Original HOS integration under the existing MIT OR Apache-2.0 scope to the extent authorized; preserve tutorial and source notices. No new component, grant, dependency or tracked path. Local `target/sd/rpi3/frame_stress/<digest>/hos-rpi3-frame_stress.img` retains the same pinned inputs, notices and distribution restrictions as the [development disk](#pi-3b-local-development-image). External wiki pending.
 
+## Physical stress observation
+
+Bryan Maynard operated the Pi 3B+ for the `5db2bcd` stress boot. Ada (ChatGPT) recorded the receive-only serial result and checked frame accounting in existing `CONTINUITY.md`, `README.md` and `PROVENANCE.md`. Existing documentation terms and inventory retained; no software change, new component, imported material or grant. External wiki pending.
+
 ## Before distributing
 
 Ship the relevant source and runtime notices alongside the raw image, not just in a Git checkout: [MIT](LICENSE-MIT), [Apache-2.0](LICENSE-APACHE), [third-party credits](THIRD_PARTY.md), and [compiler-builtins terms](LICENSES/Rust-compiler-builtins.txt). Preserve the notices in source distributions. Refresh the inventory for any new version, toolchain, bundled firmware, board files, SDK or host tools. No firmware, physical device, third-party chainloader, or commercial bundle was audited. LTO can obscure origins. Do not treat these checks as an exhaustive license scan or as authority to relicense the tree.

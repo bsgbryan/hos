@@ -181,6 +181,10 @@ Bryan Maynard approved continued diagnostic investigation, not a placement polic
 
 Bryan Maynard operated the Pi 3B+ for the receive-only test of `8d4089f`. Ada (ChatGPT) recorded the observed handoff and its limits in existing `CONTINUITY.md`, `README.md` and `PROVENANCE.md`. Existing documentation terms and inventory entries retained; no imported material, new component or grant. External wiki pending.
 
+## Dynamic reservation policy review
+
+Bryan Maynard requested investigation. Ada (ChatGPT) extended existing documentation at `74426c1` in `ARCHITECTURE.md`, `CONTINUITY.md` and `PROVENANCE.md`. Original proposal and frame arithmetic from the physical replay and local HOS sources. References only: DTSpec v0.4 §3.5, devicetree.org reserved-memory and shared-dma-pool schemas, pinned Pi firmware overlay README and corresponding Linux revision `303cc1de` (`cma-overlay.dts`, `drivers/of/of_reserved_mem.c`, `kernel/dma/contiguous.c`). No implementation copied, new paths, changed terms or authorization to deploy. External wiki pending.
+
 ## Before distributing
 
 Ship the relevant source and runtime notices alongside the raw image, not just in a Git checkout: [MIT](LICENSE-MIT), [Apache-2.0](LICENSE-APACHE), [third-party credits](THIRD_PARTY.md), and [compiler-builtins terms](LICENSES/Rust-compiler-builtins.txt). Preserve the notices in source distributions. Refresh the inventory for any new version, toolchain, bundled firmware, board files, SDK or host tools. No firmware, physical device, third-party chainloader, or commercial bundle was audited. LTO can obscure origins. Do not treat these checks as an exhaustive license scan or as authority to relicense the tree.

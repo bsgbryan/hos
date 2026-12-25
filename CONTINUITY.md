@@ -63,7 +63,7 @@ Handoff result: unplaced-reservation cursor=2504 omitted=0
 Memory: none | 0 free, 0 reserved (64 KiB frames) | guard verified
 ```
 
-Unlike the packaged zero-length placeholder, the live bank spans 948 MiB (15,168 frame-sized units **before** exclusions). The first 4 KiB is explicitly reserved. Do not infer usable frames from this survey: it does not perform image, blob or final inventory checks. The single unplaced request matches `/reserved-memory/linux,cma`. No explicit `memory-region` match does not rule out implicit consumers. Next proposal: review the default pool binding and firmware options before choosing a narrow opt-out or bounded placement. No allocation policy change or physical frame test yet.
+Unlike the packaged zero-length placeholder, the live bank spans 948 MiB (15,168 frame-sized units **before** exclusions). The first 4 KiB is explicitly reserved. Do not infer usable frames from this survey: it does not perform image, blob or final inventory checks. The single unplaced request matches `/reserved-memory/linux,cma`. No explicit `memory-region` match does not rule out implicit consumers. [D5.2 recommendation](ARCHITECTURE.md#d52-proposal-set-the-pool-aside-before-lending-a-frame): test bounded placement in an opt-in serial image rather than silently discarding the request. Await Bryan’s decision. No allocation policy change or physical frame test yet.
 
 ## Before moving the checkpoint
 

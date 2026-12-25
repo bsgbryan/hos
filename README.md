@@ -8,7 +8,7 @@ Head over to the [Wiki](https://github.com/bsgbryan/hos/wiki) for info and/or if
 
 # Status
 
-HOS runs a cooperative, tickless scheduler on core 0 and three independently sleeping workers on cores 1–3. The Pi 3 and 4 images have been tested in QEMU. [Physical Pi 3B+ tests](CONTINUITY.md#physical-pi-3b-boot) demonstrated two-way echo with an intermittent serial timeout. The ordinary kernel rejects the board’s unplaced 64 MiB pool. On one physical boot the opt-in [frame trial](#can-we-lend-one-frame-safely) placed it, reported 882.25 MiB free and verified writes, reads and reuse of one 64 KiB frame. Pi 4 hardware remains unverified. `make qemu` starts native QEMU (Pi 3 by default; add `BSP=rpi4` for Pi 4).
+HOS runs a cooperative, tickless scheduler on core 0 and three independently sleeping workers on cores 1–3. The Pi 3 and 4 images have been tested in QEMU. [Physical Pi 3B+ tests](CONTINUITY.md#physical-pi-3b-boot) demonstrated two-way echo with an intermittent serial timeout. The ordinary kernel rejects the board’s unplaced 64 MiB pool. On three physical boots the opt-in [frame trial](#can-we-lend-one-frame-safely) placed it, reported 882.25 MiB free and verified writes, reads and reuse of one 64 KiB frame. Pi 4 hardware remains unverified. `make qemu` starts native QEMU (Pi 3 by default; add `BSP=rpi4` for Pi 4).
 
 [Block storage](src/block.rs) supports asynchronous RAM and SD sector transfers. `make test_block` exercises a disposable QEMU image and missing media. Normal boot leaves the slot untouched. The SD driver targets QEMU’s primary SDHCI routing, not physical pin, power or clock setup. Hot swapping is not supported.
 

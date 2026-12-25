@@ -82,7 +82,15 @@ One Pi 3B+ cold boot with the trial disk above, receive-only at 921600 baud. Cap
 [    0.093439] HOS ready: UART echo
 ```
 
-The prediction matched: 27 low frames + one tree frame + 1,024 pool frames = 1,052 reserved; 14,116 free (882.25 MiB). The [probe](src/memory.rs) checked pool and tree translations, read back distinct words at both ends of one leased frame, released it, reacquired the same address and restored counts. This is CPU-visible evidence, not a full RAM test, cache flush, DMA transfer or bidirectional echo test. Only `frame_trial` places the request. Next proposed check: repeat the same cold boot before changing the card or considering broader policy.
+The prediction matched: 27 low frames + one tree frame + 1,024 pool frames = 1,052 reserved; 14,116 free (882.25 MiB). The [probe](src/memory.rs) checked pool and tree translations, read back distinct words at both ends of one leased frame, released it, reacquired the same address and restored counts. This is CPU-visible evidence, not a full RAM test, cache flush, DMA transfer or bidirectional echo test. Only `frame_trial` places the request. Two further receive-only boots on the same setup matched the counts, pool interval, kernel end, FDT pointer, verified frame, online mask and readiness banner. Each capture had 988 bytes. No serial input was sent; power transitions were operator-cued, not electrically measured.
+
+| Boot | Kernel init (ms) | Verified timestamp (ms) | Ready timestamp (ms) | Trailing bytes (hex) |
+| --- | ---: | ---: | ---: | --- |
+| 1 | 78.908282 | 92.503 | 93.439 | b2 fe 00 |
+| 2 | 78.840937 | 92.434 | 93.370 | fb 00 00 |
+| 3 | 78.756562 | 92.355 | 93.291 | 96 f8 00 |
+
+The timestamps are kernel-relative, not electrical power-on times. Three matching trials do not establish long-term reliability or explain the tails. Next: a separate opt-in allocator stress experiment, not promotion into ordinary boot.
 
 ## Before moving the checkpoint
 

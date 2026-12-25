@@ -197,6 +197,10 @@ Under Bryan Maynard’s approval for the physical experiment, Ada (ChatGPT) exte
 
 Bryan Maynard operated the Pi 3B+ for the approved cold boot of the `f235b24` trial disk. Ada (ChatGPT) recorded receive-only serial evidence and checked frame arithmetic in existing `CONTINUITY.md`, `README.md` and `PROVENANCE.md`. Existing documentation terms and inventory retained. No new material from third parties, software change or grant. External wiki pending.
 
+## Frame trial repeats
+
+Bryan Maynard requested repeatability checks. Ada (ChatGPT) extended existing `README.md`, `CONTINUITY.md` and `PROVENANCE.md` at `92f8e57` with two further operator-cued Pi 3B+ serial captures and their limits. Existing documentation terms, no new paths, external material or changed grants. Wiki pending.
+
 ## Before distributing
 
 Ship the relevant source and runtime notices alongside the raw image, not just in a Git checkout: [MIT](LICENSE-MIT), [Apache-2.0](LICENSE-APACHE), [third-party credits](THIRD_PARTY.md), and [compiler-builtins terms](LICENSES/Rust-compiler-builtins.txt). Preserve the notices in source distributions. Refresh the inventory for any new version, toolchain, bundled firmware, board files, SDK or host tools. No firmware, physical device, third-party chainloader, or commercial bundle was audited. LTO can obscure origins. Do not treat these checks as an exhaustive license scan or as authority to relicense the tree.

@@ -44,7 +44,26 @@ The first rejection is an enabled reservation without a fixed range. Its 64 MiB 
 
 The [handoff replay](ARCHITECTURE.md#looking-beyond-an-unplaced-request) now follows an unplaced request without offering later ranges to the allocator. On the Mac the pinned **unmodified file**, not live firmware, produced `unplaced-reservation` at 1700 (exact `linux,cma`, single `shared-dma-pool`, handle 64), then `range` at 25108 on zero-length RAM. Zero matching cells **so far** is inconclusive. Host trace size 392 bytes. Pi 3 handoff release with rustc nightly `c656540d6`: `.text` 98,432, `.bss` 665,216, raw 136,840 bytes; not a stack measurement.
 
-`make test` passed sequentially for `BSP=rpi3` and `BSP=rpi4` under QEMU 10.0.0, including malformed input, bounded stress, synthetic pool, empty inventory and echo. `make test_sd_diagnostics BSP=rpi3` checked both disks and booted extracted kernels, not VideoCore firmware. New local `hos-rpi3-handoff.img` SHA-256 `6f0ca43a13430815d98a84cc87bee0a7324a64de09d6311568be2eb3b5d290b0`. Next: receive-only Pi 3B+ cold boot, capture observed ranges, pool, placement, bindings, survey and original result. No live replay yet. Review policy separately.
+`make test` passed sequentially for `BSP=rpi3` and `BSP=rpi4` under QEMU 10.0.0, including malformed input, bounded stress, synthetic pool, empty inventory and echo. `make test_sd_diagnostics BSP=rpi3` checked both disks and booted extracted kernels, not VideoCore firmware. New local `hos-rpi3-handoff.img` SHA-256 `6f0ca43a13430815d98a84cc87bee0a7324a64de09d6311568be2eb3b5d290b0`.
+
+### Physical replay · `8d4089f`, 2026-12-24
+
+One receive-only Pi 3B+ cold boot of the diagnostic image above: 1,439 bytes, no leading noise, trailing `ff 6f 1e 00` unexplained. Kernel initialization 62.871718 ms, core mask `0xf`, echo readiness banner at 82.825 ms. No input sent. Selected records without timestamps:
+
+```text
+Handoff: x0=0x2eff7200 kind=FDT declared=36300 bytes
+Observed reserved base=0x0 bytes=0x1000
+Observed RAM base=0x0 bytes=0x3b400000
+Unplaced request bytes=0x4000000
+Pool: linux,cma=true shared-dma-pool=true no-map=false reusable=true linux,cma-default=true malformed=false
+Placement: alignment=None windows=0 first=None
+Bindings: handle=Some(64) phandle-fields=1 memory-region-matches=0 bad-cells=false
+Survey: complete cursor=32416 unplaced=1
+Handoff result: unplaced-reservation cursor=2504 omitted=0
+Memory: none | 0 free, 0 reserved (64 KiB frames) | guard verified
+```
+
+Unlike the packaged zero-length placeholder, the live bank spans 948 MiB (15,168 frame-sized units **before** exclusions). The first 4 KiB is explicitly reserved. Do not infer usable frames from this survey: it does not perform image, blob or final inventory checks. The single unplaced request matches `/reserved-memory/linux,cma`. No explicit `memory-region` match does not rule out implicit consumers. Next proposal: review the default pool binding and firmware options before choosing a narrow opt-out or bounded placement. No allocation policy change or physical frame test yet.
 
 ## Before moving the checkpoint
 

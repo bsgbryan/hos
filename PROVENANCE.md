@@ -177,6 +177,10 @@ Bryan Maynard operated the Pi 3B+ and authorized recording physical tests. Ada (
 
 Bryan Maynard approved continued diagnostic investigation, not a placement policy. Ada (ChatGPT) extends the existing HOS handoff parser, report and checks at `cabc69b` in `src/memory/fdt.rs`, `src/memory.rs`, `Makefile`, `tests/boot.py`, `ARCHITECTURE.md`, `README.md`, `CONTINUITY.md` and `PROVENANCE.md`. Original changes based on the existing parser and Pi observation under the existing MIT OR Apache-2.0 scope to the extent authorized. Keep Andre Richter and tutorial credits. No imported implementation, new inventory paths, dependencies or license boundary. Local fixtures and diagnostic disk retain the packaging limits above. External wiki pending.
 
+## Physical replay observation
+
+Bryan Maynard operated the Pi 3B+ for the receive-only test of `8d4089f`. Ada (ChatGPT) recorded the observed handoff and its limits in existing `CONTINUITY.md`, `README.md` and `PROVENANCE.md`. Existing documentation terms and inventory entries retained; no imported material, new component or grant. External wiki pending.
+
 ## Before distributing
 
 Ship the relevant source and runtime notices alongside the raw image, not just in a Git checkout: [MIT](LICENSE-MIT), [Apache-2.0](LICENSE-APACHE), [third-party credits](THIRD_PARTY.md), and [compiler-builtins terms](LICENSES/Rust-compiler-builtins.txt). Preserve the notices in source distributions. Refresh the inventory for any new version, toolchain, bundled firmware, board files, SDK or host tools. No firmware, physical device, third-party chainloader, or commercial bundle was audited. LTO can obscure origins. Do not treat these checks as an exhaustive license scan or as authority to relicense the tree.

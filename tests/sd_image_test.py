@@ -144,8 +144,22 @@ class Image(unittest.TestCase):
                 sd.publish(out, self.inputs, b'kernel')
             self.assertFalse(path.exists())
 
+    def test_frame_bundle_reuse_and_recovery(self):
+        kernel = b'Frame trial:'
+        with tempfile.TemporaryDirectory() as tmp:
+            start = time.monotonic()
+            for _ in range(3):
+                path = sd.publish(Path(tmp), self.inputs, kernel, 'frame_trial')
+                self.assertEqual(path.name, 'hos-rpi3-frame_trial.img')
+                self.assertEqual(extract(self, path.read_bytes())['kernel8.img'], kernel)
+                with self.assertRaisesRegex(ValueError, 'kernel does not match'):
+                    sd.publish(Path(tmp), self.inputs, kernel, 'echo')
+            self.assertLess(time.monotonic() - start, 10)
+
     def test_mode_mismatch_before_disk_creation(self):
         for mode, payload in [('handoff', b'echo'), ('uart_trial', b'Handoff result:'),
+                              ('frame_trial', b'echo'), ('echo', b'Frame trial:'),
+                              ('frame_trial', b'Frame trial: Handoff result:'),
                               ('echo', b'HOS trial: U1 ready'), ('echo', b'Handoff result:')]:
             with self.assertRaisesRegex(ValueError, 'kernel does not match'):
                 sd.publish(None, self.inputs, payload, mode)
@@ -153,7 +167,7 @@ class Image(unittest.TestCase):
             sd.destination('../other')
 
     def test_board_diagnostic(self):
-        for target in ('sd_image', 'prepare_firmware', 'sd_handoff', 'sd_uart_trial', 'test_sd_diagnostics'):
+        for target in ('sd_image', 'prepare_firmware', 'sd_handoff', 'sd_uart_trial', 'sd_frame_trial', 'test_sd_diagnostics'):
             result = subprocess.run(['make', target, 'BSP=rpi4'], capture_output=True, text=True, timeout=10)
             self.assertNotEqual(result.returncode, 0)
             self.assertIn('SD development image requires BSP=rpi3 (3B+ only)', result.stderr)
@@ -186,7 +200,7 @@ def integration(mode='echo'):
         extracted.write_bytes(files['kernel8.img'])
         subprocess.run([sys.executable, '-B', 'tests/boot.py', os.environ.get('QEMU_BINARY', 'qemu-system-aarch64'),
                         'raspi3b', extracted, {'echo': 'normal', 'handoff': 'handoff_tags',
-                                              'uart_trial': 'uart_trial'}[mode]], check=True, timeout=30)
+                                              'uart_trial': 'uart_trial', 'frame_trial': 'frame_trial'}[mode]], check=True, timeout=30)
         print('Verified contents and emulated extracted kernel:', path)
 
 
@@ -194,6 +208,7 @@ if __name__ == '__main__':
     if sys.argv[1:] == ['--diagnostics']:
         integration('handoff')
         integration('uart_trial')
+        integration('frame_trial')
     elif sys.argv[1:] == ['--integration']:
         integration()
     else:

@@ -189,6 +189,10 @@ Bryan Maynard requested investigation. Ada (ChatGPT) extended existing documenta
 
 Bryan Maynard approved the D5.2 placement proposal and physical frame experiment. Ada (ChatGPT) extends existing HOS memory discovery, kernel and test integration at `0e44075` in `src/memory/fdt.rs`, `src/memory/physical.rs`, `src/memory.rs`, `src/main.rs`, `Cargo.toml`, `build.rs`, `Makefile`, `tests/boot.py`, `tests/bsp_diagnostics.py`, `ARCHITECTURE.md`, `README.md`, `CONTINUITY.md` and `PROVENANCE.md`. Original implementation from the HOS sources, physical observation and binding review above, not adapted Linux code. Existing MIT OR Apache-2.0 scope to the extent authorized; preserve tutorial, Andre Richter and Bryan Maynard notices. No new independent component, dependency, tracked path or grant. Generated fixtures under `target/` for local validation only. External wiki pending.
 
+## Physical frame disk
+
+Under Bryan Maynard’s approval for the physical experiment, Ada (ChatGPT) extended existing Pi 3B+ packaging at `4e3085c` in `Makefile`, `tools/sd_image.py`, `tests/sd_image_test.py`, `README.md`, `CONTINUITY.md` and `PROVENANCE.md`. Original HOS integration under existing MIT OR Apache-2.0 scope to the extent authorized. No new inventory paths, third-party implementation or grant. The local `target/sd/rpi3/frame_trial/<digest>/hos-rpi3-frame_trial.img` uses the same pinned inputs, notices and restrictions as the [development disk](#pi-3b-local-development-image); do not distribute. External wiki pending.
+
 ## Before distributing
 
 Ship the relevant source and runtime notices alongside the raw image, not just in a Git checkout: [MIT](LICENSE-MIT), [Apache-2.0](LICENSE-APACHE), [third-party credits](THIRD_PARTY.md), and [compiler-builtins terms](LICENSES/Rust-compiler-builtins.txt). Preserve the notices in source distributions. Refresh the inventory for any new version, toolchain, bundled firmware, board files, SDK or host tools. No firmware, physical device, third-party chainloader, or commercial bundle was audited. LTO can obscure origins. Do not treat these checks as an exhaustive license scan or as authority to relicense the tree.

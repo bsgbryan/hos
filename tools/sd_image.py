@@ -24,7 +24,8 @@ PINS = {
     'COPYING.linux': 'af8067302947c01fd9eee72befa54c7e3ef8a48fecde7fd71277f2290b2bf0f7',
 }
 CONFIG = b'arm_64bit=1\nkernel=kernel8.img\nenable_uart=1\ninit_uart_clock=48000000\ndtoverlay=disable-bt\n'
-MODES = {'sd_image': 'echo', 'sd_handoff': 'handoff', 'sd_uart_trial': 'uart_trial'}
+MODES = {'sd_image': 'echo', 'sd_handoff': 'handoff', 'sd_uart_trial': 'uart_trial',
+         'sd_frame_trial': 'frame_trial'}
 
 
 def destination(mode):
@@ -173,7 +174,8 @@ def build_kernel(tmp, mode='echo'):
 def publish(out, files, kernel, mode='echo'):
     if mode not in MODES.values():
         raise ValueError('unknown Pi 3B+ mode')
-    for variant, marker in [('handoff', b'Handoff result:'), ('uart_trial', b'HOS trial: U1 ready')]:
+    for variant, marker in [('handoff', b'Handoff result:'), ('uart_trial', b'HOS trial: U1 ready'),
+                                ('frame_trial', b'Frame trial:')]:
         if (marker in kernel) != (variant == mode):
             raise ValueError('kernel does not match selected image mode')
     filename = 'hos-rpi3.img' if mode == 'echo' else f'hos-rpi3-{mode}.img'

@@ -196,11 +196,12 @@ The first step caches seven [pinned files and notices](PROVENANCE.md#pi-3b-local
 
 The 64 MiB raw disk has a partition table and a 63 MiB FAT32 boot partition at sector 2048 (512-byte sectors). The [builder](tools/sd_image.py) fixes the boot settings for 64-bit UART0 at 48 MHz with Bluetooth disabled. Expect `HOS ready: UART echo` at 921600 baud, 8N1. QEMU's `raspi3b` checks echo after direct kernel loading, **not** Pi firmware, Etcher or physical 3B+ boot. `make test_sd_image` exercises disposable fixtures without network or firmware; six builds and content inspections have a 10-second host regression budget. Try `make sd_image BSP=rpi4` to see the board guard.
 
-For diagnostics, use one of these **instead** of `sd_image` after preparation. The mode and digest are part of the output directory; `manifest.json` names the diagnostic feature. `make test_sd_diagnostics BSP=rpi3` builds both, verifies their contents and runs their extracted kernels in QEMU without accessing a device.
+For diagnostics, use one of these **instead** of `sd_image` after preparation. The mode and digest are part of the output directory; `manifest.json` names the diagnostic feature. `make test_sd_diagnostics BSP=rpi3` builds all three, verifies their contents and runs their extracted kernels in QEMU without accessing a device.
 
 | Local Pi 3B+ build | Etcher file | First observation |
 | --- | --- | --- |
 | `make sd_handoff BSP=rpi3` | `hos-rpi3-handoff.img` | Capture `Handoff result:` during boot. Standard echo follows. |
+| `make sd_frame_trial BSP=rpi3` | `hos-rpi3-frame_trial.img` | **Automatically writes two words to a leased RAM frame** after successful checks. Capture `Memory:` and both `Frame trial:` records or the rejection. Echo follows. |
 | `make sd_uart_trial BSP=rpi3` | `hos-rpi3-uart_trial.img` | Wait for `HOS trial: U1 ready 128`. Exactly one [measured exchange](#a-single-measured-exchange) per boot, not a console. |
 
 **Flashing erases the selected device.** Confirm the exact spare card and backup first. Select the complete disk in Etcher (`hos-rpi3.img` for plain echo), never `kernel8.img`. Do not format the boot card with HOSFS: its raw sector zero overlaps the partition table. Keep writable demos on separate disposable images.

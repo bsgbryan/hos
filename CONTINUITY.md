@@ -69,7 +69,20 @@ Unlike the packaged zero-length placeholder, the live bank spans 948 MiB (15,168
 
 `make test` passed sequentially for Pi 3 and Pi 4 on macOS with rustc nightly `c656540d6` and QEMU 10.0.0. Both emulated boards verified pool exclusion and one leased frame through release and reuse; both rejected an early consumer, fragmentation and legacy tags without trial writes. Host tests reproduced 14,115 free / 1,053 reserved for the prior diagnostic geometry; a temporary copy of the packaged tree with just RAM populated also matched. Neither is a live frame test.
 
-Pi 3 `frame_trial` release: 145,136 raw bytes versus 136,840 ordinary; `.text` 101,940 versus 87,232. `rust-nm` shows `__kernel_end` at `0x1b0000`, one frame earlier than the prior handoff ELF. If the board repeats the bank, fixed exclusions and one-frame blob, predict 14,116 free / 1,052 reserved, pool `[0x37400000, 0x3b400000)`, first lease `0x1b0000`. The offline `sd_frame_trial` bundle for `4e3085c` matched that kernel byte-for-byte (SHA-256 `290209acc26a1000ad9304a52b4e11e025d2c5c8ebb111f032a173cf8a32d558`); disk SHA-256 `0aa6fdbe85c5905db77de4a2bfc59a46d5dd972b5466c7b30f6a019de91e4662`. `make test_sd_boot` and `make test_sd_diagnostics` verified and emulated the extracted Pi 3 kernels. Next: a receive-only 3B+ cold boot with the trial disk. Capture `Memory:`, `Frame trial:` and readiness. The trial runs automatically; do not send a command. No physical write result yet.
+Pi 3 `frame_trial` release: 145,136 raw bytes versus 136,840 ordinary; `.text` 101,940 versus 87,232. `rust-nm` shows `__kernel_end` at `0x1b0000`, one frame earlier than the prior handoff ELF. If the board repeats the bank, fixed exclusions and one-frame blob, predict 14,116 free / 1,052 reserved, pool `[0x37400000, 0x3b400000)`, first lease `0x1b0000`. The offline `sd_frame_trial` bundle for `4e3085c` matched that kernel byte-for-byte (SHA-256 `290209acc26a1000ad9304a52b4e11e025d2c5c8ebb111f032a173cf8a32d558`); disk SHA-256 `0aa6fdbe85c5905db77de4a2bfc59a46d5dd972b5466c7b30f6a019de91e4662`. `make test_sd_boot` and `make test_sd_diagnostics` verified and emulated the extracted Pi 3 kernels. The trial runs automatically; do not send a command.
+
+### Physical frame trial · `f235b24`, 2026-12-24
+
+One Pi 3B+ cold boot with the trial disk above, receive-only at 921600 baud. Captured 988 bytes, no leading noise, unexplained trailing `b2 fe 00`. All four cores online (`0xf`), kernel initialization 78.908282 ms. Selected records:
+
+```text
+[    0.086013] Memory: FDT | 14116 free, 1052 reserved (64 KiB frames) | guard verified
+[    0.091463] Frame trial: pool=0x37400000..0x3b400000 kernel-end=0x1b0000 fdt=0x2eff7200
+[    0.092503] Frame trial: verified frame=0x1b0000 pool-unmapped write read release reuse
+[    0.093439] HOS ready: UART echo
+```
+
+The prediction matched: 27 low frames + one tree frame + 1,024 pool frames = 1,052 reserved; 14,116 free (882.25 MiB). The [probe](src/memory.rs) checked pool and tree translations, read back distinct words at both ends of one leased frame, released it, reacquired the same address and restored counts. This is CPU-visible evidence, not a full RAM test, cache flush, DMA transfer or bidirectional echo test. Only `frame_trial` places the request. Next proposed check: repeat the same cold boot before changing the card or considering broader policy.
 
 ## Before moving the checkpoint
 

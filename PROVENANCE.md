@@ -193,6 +193,10 @@ Bryan Maynard approved the D5.2 placement proposal and physical frame experiment
 
 Under Bryan Maynard’s approval for the physical experiment, Ada (ChatGPT) extended existing Pi 3B+ packaging at `4e3085c` in `Makefile`, `tools/sd_image.py`, `tests/sd_image_test.py`, `README.md`, `CONTINUITY.md` and `PROVENANCE.md`. Original HOS integration under existing MIT OR Apache-2.0 scope to the extent authorized. No new inventory paths, third-party implementation or grant. The local `target/sd/rpi3/frame_trial/<digest>/hos-rpi3-frame_trial.img` uses the same pinned inputs, notices and restrictions as the [development disk](#pi-3b-local-development-image); do not distribute. External wiki pending.
 
+## Physical frame observation
+
+Bryan Maynard operated the Pi 3B+ for the approved cold boot of the `f235b24` trial disk. Ada (ChatGPT) recorded receive-only serial evidence and checked frame arithmetic in existing `CONTINUITY.md`, `README.md` and `PROVENANCE.md`. Existing documentation terms and inventory retained. No new material from third parties, software change or grant. External wiki pending.
+
 ## Before distributing
 
 Ship the relevant source and runtime notices alongside the raw image, not just in a Git checkout: [MIT](LICENSE-MIT), [Apache-2.0](LICENSE-APACHE), [third-party credits](THIRD_PARTY.md), and [compiler-builtins terms](LICENSES/Rust-compiler-builtins.txt). Preserve the notices in source distributions. Refresh the inventory for any new version, toolchain, bundled firmware, board files, SDK or host tools. No firmware, physical device, third-party chainloader, or commercial bundle was audited. LTO can obscure origins. Do not treat these checks as an exhaustive license scan or as authority to relicense the tree.
